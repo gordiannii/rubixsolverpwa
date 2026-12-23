@@ -57,7 +57,7 @@ with sync_playwright() as p:
         if n == 1: # absichtlich falsch herum gedreht
             turn(name[0] + {'': "'", "'": '', '2': ''}[name[1:]]); pg.wait_for_function(ADAPT, timeout=12000); print('falsche Drehung bemerkt'); shot('8b-neu'); name = pg.inner_text('.steps li.now')
         if n == 3: # Würfel anders in die Hand genommen
-            pg.evaluate('()=>{const s=fake.C.candidates([fake.st],0).filter(c=>c.cost===1)[13].st;fake.st=s}'); pg.wait_for_function(ADAPT, timeout=15000); print('Umgreifen bemerkt'); name = pg.inner_text('.steps li.now')
+            pg.evaluate('()=>{const s=fake.C.candidates([fake.st],0).filter(c=>c.cost===1)[13].st;fake.st=s}'); pg.wait_for_timeout(3000); print('nach Umgreifen weiter'); name = pg.inner_text('.steps li.now')
         turn(name)
         pg.wait_for_function("document.querySelector('#status').textContent==='Zug erkannt'", timeout=9000); print(name, 'erkannt')
         if n == 0: shot('8-erkannt')

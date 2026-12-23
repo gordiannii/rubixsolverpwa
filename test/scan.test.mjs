@@ -43,7 +43,7 @@ for (const speed of [2, 4]) {
       }
     }
     if (process.env.V) console.log('gap', o.gap.toFixed(2), 'slit', o.slit.toFixed(3), 'dim', o.dim, 'size', size.toFixed(2), 'tex', o.tex | 0, 'bg', o.bg.map(v => v | 0).join(), o.bg2.map(v => v | 0).join(), 'licht', o.light.map(v => v.toFixed(1)).join(), 'f', o.f | 0, 'verloren', o.lost || 0, scan.hits.join('/'));
-    if (scan.done) { full++; frames += n; const r = classify(scan.shots.flatMap(s => s.rgb), [[...Array(24).keys()]]); if (r.valid && r.state.every((c, k) => c === st[k])) right++; else why.push(r.valid ? 'falsch' : 'ungültig'); } else why.push(scan.hits.join('/'));
+    if (scan.hits.filter((_, f) => scan.sideDone(f)).length >= 5) { full++; frames += n; const r = classify(scan.shots.flatMap((s, f) => scan.sideDone(f) ? s.rgb : [null, null, null, null]), [[...Array(24).keys()]]); if (r.valid && r.state.every((c, k) => c === st[k])) right++; else why.push(r.valid ? 'falsch' : 'ungültig'); } else why.push(scan.hits.join('/'));
   }
   console.log(`${speed}°/Bild: vollständig ${full}/${N}, richtig ${right}/${N}, ohne Halt ${(lost / nf * 100).toFixed(0)} %, ${(ms / nf).toFixed(1)} ms/Bild`, why.join(' '));
 }

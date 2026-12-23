@@ -12,6 +12,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground
 #tools { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; }
 #tools button { min-height: 44px; padding: 0 14px; background: var(--paper); font-size: 15px; }
 #panel { flex: none; min-height: 284px; padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; background: var(--ground); }
+#panel.slim { min-height: 0; padding-top: 14px; }
+#panel.slim p { min-height: 2.8em; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 34px; line-height: 1.05; font-weight: 800; letter-spacing: -.02em; }
 h2 { font-size: 24px; line-height: 1.15; font-weight: 700; letter-spacing: -.01em; text-wrap: balance; }

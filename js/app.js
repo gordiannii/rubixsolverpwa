@@ -80,19 +80,25 @@ function acceptShot() {
 function derive() {
   const all = (pics ? [LAYOUTS[0].map((_, i) => i)] : LAYOUTS).map(l => { const st = Array(24).fill(-1); l.forEach((k, i) => { st[k] = lab[i]; }); return st; });
   state = all.find(st => !parseState(st).error) ?? all[0];
-  const px = pics ? pics.flatMap(q => q.rgb) : shots.length > 1 ? [...shots[0].rgb, ...shots[1].rgb] : null;
+  const px = pics ? pics.flatMap(q => q?.rgb ?? [null, null, null, null]) : shots.length > 1 ? [...shots[0].rgb, ...shots[1].rgb] : null;
   if (!px) { refs = DEFAULT_REFS; return; }
-  const f = px.map(c => feature(...c));
-  refs = DEFAULT_REFS.map((d, c) => { const m = f.filter((_, i) => lab[i] === c); return m.length ? d.map((_, k) => m.reduce((q, v) => q + v[k], 0) / m.length) : d; });
+  const f = px.map((c, i) => !c ? [] : pics ? pics[i >> 2].seen[i % 4] : [feature(...c)]);
+  refs = DEFAULT_REFS.map((d, c) => { const m = f.filter((_, i) => lab[i] === c).flat(); return m.length ? m : d; });
 }
 async function enterLive() {
   shots = []; pics = null; shot = 0;
   if (!await startCamera()) return go('nocam');
   scan = new LiveScan(); lastFrame = -1; keepAwake(true); go('live');
 }
-function finishLive() {
-  pics = scan.shots; scan = null; stopCamera(); navigator.vibrate?.([40, 50, 40]);
-  const r = classify(pics.flatMap(q => q.rgb), [LAYOUTS[0].map((_, i) => i)]);
+// Fünf Seiten reichen, die sechste folgt aus den anderen. Geht es nicht auf, weiter scannen.
+let lastTry = 0;
+function finishLive(now) {
+  const all = scan.done; if (!all && now - lastTry < 700) return; lastTry = now;
+  const got = scan.shots.map((q, f) => scan.sideDone(f) ? q : null);
+  const r = classify(got.flatMap(q => q?.rgb ?? [null, null, null, null]), [LAYOUTS[0].map((_, i) => i)]);
+  if ((!r.valid || r.repaired) && !all) return; // im Zweifel lieber noch die sechste Seite sehen
+  pics = got; pics.forEach((q, f) => { if (q) q.seen = scan.known.slice(f * 4, f * 4 + 4).map(v => v ?? []); });
+  scan = null; stopCamera(); navigator.vibrate?.([40, 50, 40]);
   lab = r.state; derive(); sel = -1; side = 0; go(r.valid ? 'check' : 'face');
 }
 async function enterScan() { go((await startCamera()) ? 'scan' : 'nocam'); }
@@ -118,7 +124,7 @@ const viewOf = i => STICKERS.map((_, v) => v < 12 ? lab[slot(i * 12 + v)] : -1);
 function faceGeo() {
   let s, quads;
   const box = h => [[-h, -h], [h, -h], [h, h], [-h, h]];
-  if (pics) { s = pics[side]; const X = homography(s.pts); quads = h => FACE[side].uv.map(([u, v]) => box(h).map(([x, y]) => X(u + x / 2, v + y / 2))); }
+  if (pics) { s = pics[side]; const X = homography(s ? s.pts : [[0, 0], [100, 0], [100, 100], [0, 100]]); quads = h => FACE[side].uv.map(([u, v]) => box(h).map(([x, y]) => X(u + x / 2, v + y / 2))); }
   else {
     s = shots[side < 3 ? 0 : 1];
     const p = s?.pts ?? framePoints(projector([200, 200, Math.log(95), 0, 0, 0], { w: 400, h: 400, f: 900 }));
@@ -167,7 +173,7 @@ function plan(from) {
 let adapted = 0, unknown = 0;
 // Der echte Würfel zeigt eine andere Stellung als gedacht: von dort neu lösen.
 function adopt(now, st) {
-  const same = step === 0 && candidates([states[0]], 0).some(c => c.cost <= 1 && c.st.join() === st.join()); // nur anders gehalten
+  const same = candidates([states[step]], 0).some(c => c.cost <= 1 && c.st.join() === st.join()); // nur anders gehalten
   if (!same) adapted = now;
   if (isSolved(st)) { moves = []; states = [st]; return finish(); }
   if (!plan(st)) return;
@@ -196,7 +202,7 @@ function render() {
   if (mode === 'home') h = `<h1>Zwei mal Zwei</h1><p>Drehe deinen 2×2-Würfel vor der Kamera, bis alle Seiten erfasst sind. Danach zeigt sie dir Zug für Zug, was du drehen musst.</p>
     <div class="row">${button('scan', 'Würfel scannen', 'main')}</div><div class="links">${button('manual', 'Farben selbst eingeben', 'text')}</div>`;
   if (mode === 'live') h = `<h2 id="livehead"></h2><p id="livetext"></p>
-    <div class="row">${button('home', 'Zurück')}${button('photos', 'Lieber zwei Fotos machen')}</div>`;
+    <div class="row">${button('home', 'Zurück')}${button('photos', 'Zwei Fotos stattdessen')}</div>`;
   if (mode === 'nocam') h = `<h2>${shot ? 'Zweites' : 'Erstes'} Foto aufnehmen</h2><p class="${note ? 'warn' : ''}">${note || (shot ? 'Kippe den Würfel halb nach hinten, bis die gegenüberliegende Ecke zu dir zeigt. ' : 'Halte eine Ecke zur Kamera, sodass drei Seiten zu sehen sind. ') + 'Hier ist keine Kamera freigegeben, ein Foto geht genauso.'}</p>
     <div class="row">${button('home', 'Zurück')}${button('file', 'Foto wählen', 'main')}</div><div class="links">${button('manual', 'Farben selbst eingeben', 'text')}</div>`;
   if (mode === 'scan') {
@@ -210,7 +216,7 @@ function render() {
   if (mode === 'face') {
     const n = c => lab.filter(v => v === c).length, where = ['obere', 'linke', 'rechte'][side % 3];
     h = `<h2>${pics ? `Seite ${side + 1} von 6` : (side < 3 ? (shots.length > 1 ? 'Foto 1' : 'Vorne') : (shots.length > 1 ? 'Foto 2' : 'Halb nach hinten gekippt')) + `: ${where} Seite`}</h2>
-      <p>${pics || shots.length > 1 ? 'Innen die erkannte Farbe, außen dein Foto. Feld antippen, dann Farbe wählen.' : 'Feld antippen, dann Farbe wählen.'}</p>
+      <p>${pics && !pics[side] ? 'Diese Seite war nicht zu sehen, die App hat sie aus den anderen berechnet.' : pics || shots.length > 1 ? 'Innen die erkannte Farbe, außen dein Foto. Feld antippen, dann Farbe wählen.' : 'Feld antippen, dann Farbe wählen.'}</p>
       <div class="palette">${COLORS.map((c, i) => button('color', n(i), lab[sel] === i ? 'on' : '', `data-c="${i}" aria-label="${c.name}, ${n(i)} von 4" style="background:${c.hex};color:${[0, 3, 5].includes(i) ? '#17181b' : '#fff'}"`)).join('')}</div>
       <p class="small${COLORS.some((_, i) => n(i) > 4) ? ' warn' : ''}">${COLORS.some((_, i) => n(i) > 4) ? COLORS.map((c, i) => n(i) > 4 ? `${c.name} ist ${n(i)}-mal vergeben, richtig sind 4.` : '').join(' ') : `${pics ? '' : `Seite ${side + 1} von 6. `}Jede Farbe kommt genau 4-mal vor.`}</p>
       <div class="row">${button('prevside', 'Zurück')}${button('nextside', side < 5 ? 'Seite passt' : 'Zur Übersicht', 'main')}</div>`;
@@ -233,7 +239,7 @@ function render() {
   }
   if (mode === 'done') h = `<h2>${total ? 'Gelöst!' : 'Dein Würfel ist schon gelöst'}</h2><p>${total ? 'Sieht dein Würfel anders aus, ging unterwegs etwas daneben. Scanne ihn neu, die App löst ihn von dort weiter.' : 'Verdrehe ihn und scanne ihn noch einmal.'}</p>
     <div class="row">${moves.length ? button('undo', 'Letzter Zug') : ''}${button('scan', 'Neuer Scan', 'main')}</div>`;
-  panel.innerHTML = h;
+  panel.innerHTML = h; panel.className = mode === 'live' ? 'slim' : '';
   resize();
 }
 function setStatus(text, ok) { status.hidden = !text; if (status.textContent !== text) status.textContent = text; status.className = ok ? 'ok' : ''; }
@@ -389,11 +395,11 @@ function liveFrame() {
     g.setLineDash([]);
   }
   const say = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };
-  say('#livehead', n ? `${n} von 6 Seiten erfasst` : 'Halte eine Seite gerade in die Kamera');
+  say('#livehead', n ? `${n} von 5 Seiten erfasst` : 'Halte eine Seite gerade in die Kamera');
   say('#livetext', !scan.locked ? (n ? 'Der Würfel ist aus dem Blick geraten. Zeige kurz eine Seite, die schon ein Häkchen hatte.' : 'Greife oben und unten an den Rändern, damit alle vier Felder frei bleiben.')
-    : n ? 'Drehe den Würfel langsam weiter. Halte jede neue Seite kurz gerade zur Kamera.' : 'Erkannt. Kurz so halten.');
+    : n >= 5 ? 'Fast fertig. Zeige noch die letzte Seite.' : n ? 'Geh mit dem Handy um den Würfel herum oder drehe ihn langsam. Fünf Seiten reichen.' : 'Erkannt. Kurz so halten.');
   setStatus(scan.locked ? 'Würfel erkannt' : 'Suche Würfel', false);
-  if (scan.done) finishLive();
+  if (n >= 5) finishLive(performance.now());
 }
 
 function solveFrame(now) {

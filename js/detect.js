@@ -28,14 +28,14 @@ export function findPatches(smp) {
       const tol = 20 + .22 * Math.max(R, G, B), step = 9 + .07 * Math.max(R, G, B);
       for (const j of [k - 1, k + 1, k - w, k + w]) if (!lab[j] && Math.abs(r[j] - R) + Math.abs(g[j] - G) + Math.abs(b[j] - B) < tol && diff(j, k) < step) { lab[j] = id; q[e++] = j; }
     }
-    if (edge || n < minA || n > maxA) continue;
+    if (n < minA || n > maxA) continue;
     // Felder sind konvex: Löcher durch Logo oder Glanz zeilenweise schließen
     const lo = new Map(), hi = new Map();
     for (let i = 0; i < n; i++) { const X = q[i] % w, Y = (q[i] / w) | 0; if (!(lo.get(Y) <= X)) lo.set(Y, X); if (!(hi.get(Y) >= X)) hi.set(Y, X); }
     const hit = n; n = sx = sy = xx = xy = yy = 0;
-    for (const [Y, a] of lo) for (let X = a; X <= hi.get(Y); X++) { n++; sx += X; sy += Y; xx += X * X; xy += X * Y; yy += Y * Y; lab[Y * w + X] = id; }
+    for (const [Y, a] of lo) for (let X = a; X <= hi.get(Y); X++) { n++; sx += X; sy += Y; xx += X * X; xy += X * Y; yy += Y * Y; }
     if (hit / n < .62) continue;
-    let weak = hit / n < .8;
+    let weak = edge || hit / n < .8;
     const cx = sx / n, cy = sy / n, cxx = xx / n - cx * cx, cxy = xy / n - cx * cy, cyy = yy / n - cy * cy, det = cxx * cyy - cxy * cxy;
     // Für jedes Parallelogramm gilt Fläche²/det = 144, egal wie es im Raum liegt
     const shape = n * n / det; if (shape < 80 || shape > 200) continue; if (shape < 128 || shape > 160) weak = true;
@@ -45,13 +45,15 @@ export function findPatches(smp) {
     for (let i = 0; i < 32; i++) {
       const u = Math.cos(i * Math.PI / 16), v = Math.sin(i * Math.PI / 16); let t = 0;
       while (t < l1 * 3) { const k = Math.round(cy + v * t) * w + Math.round(cx + u * t); if (lab[k] !== id) break; t++; }
-      let m = 999; for (let p = 1; p < 2 + l1 * .45; p++) { const X = Math.round(cx + u * (t + p)), Y = Math.round(cy + v * (t + p)); if (X < 0 || Y < 0 || X >= w || Y >= h) break; const k = Y * w + X; m = Math.min(m, Math.max(r[k], g[k], b[k])); }
-      all++; if (m < inner * .55 + 4) dark++;
+      let m = 999; for (let p = 1; p < 2 + l1 * .45; p++) { const X = Math.round(cx + u * (t + p)), Y = Math.round(cy + v * (t + p)); if (X < 2 || Y < 2 || X >= w - 2 || Y >= h - 2) { m = -1; break; } const k = Y * w + X; m = Math.min(m, Math.max(r[k], g[k], b[k])); }
+      if (m < 0 || m > 900) continue; // Rand außerhalb des Bilds
+      all++; if (m < inner * .7 + 4) dark++;
     }
-    if (dark / all < .35) continue; if (dark / all < .7) weak = true;
+    if (all < 8 || dark / all < .35) continue; if (dark / all < .6) weak = true;
     const K = smp.k;
     out.push({ x: (cx + .5) / K, y: (cy + .5) / K, xx: cxx / K / K, xy: cxy / K / K, yy: cyy / K / K, area: n / K / K, rgb: [R, G, B], shape, dark: dark / all, weak });
     keep.add(id);
+    for (const [Y, a] of lo) for (let X = a; X <= hi.get(Y); X++) lab[Y * w + X] = id; // erst jetzt, sonst schluckt ein heller Tisch den Würfel
   }
   // Abstand zur nächsten Feldkante, auch von halb verdeckten Feldern
   const D = new Float32Array(N).fill(60);

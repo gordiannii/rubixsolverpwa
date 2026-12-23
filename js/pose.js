@@ -33,6 +33,7 @@ function assign(h, cam, patches) {
   const pr = projectR(h.p, h.R, cam), out = [], used = new Set(); let miss = 0, err = 0, sup = 0, vis = 0; const cells = [];
   CELL.forEach((k, i) => {
     const m = cellIn(pr, k); if (!m) return;
+    if (m.x < 0 || m.y < 0 || m.x > cam.w || m.y > cam.h) return; // außerhalb des Bilds zählt nicht
     cells.push(i);
     const size = Math.sqrt((m.xx + m.yy) * 6), area = 12 * Math.sqrt(Math.max(1e-6, m.xx * m.yy - m.xy ** 2)); let b = -1, bd = .36;
     patches.forEach((q, j) => {
@@ -101,7 +102,7 @@ export function findCube(cam, smp, prev) {
   if (prev) hyps.push(prev);
   for (const f of findFaces(patches)) hyps.push(...fromFace(f.quad));
   let best = null;
-  for (const h of hyps) { const r = fit(h, cam, patches); const near = h === prev; if (r.pairs.length >= (near ? 3 : 4) && r.edge > (near ? .5 : .55) && r.err < .3 && (!best || r.score > best.score)) best = r; }
+  for (const h of hyps) { const r = fit(h, cam, patches); const near = h === prev; if (r.pairs.length >= (near ? 3 : 4) && r.edge > (near || r.pairs.length > 5 ? .45 : .55) && r.err < .3 && (!best || r.score > best.score)) best = r; }
   return { patches, cube: best && best.score > 1.5 ? best : null };
 }
 // Dieselbe Lage, andere Benennung der Seiten

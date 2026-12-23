@@ -209,20 +209,21 @@ function permutations(a) {
   return a.length < 2 ? [a] : a.flatMap((v, i) => permutations([...a.slice(0, i), ...a.slice(i + 1)]).map(r => [v, ...r]));
 }
 
-// 24 Messwerte in genau 6 Gruppen zu 4 teilen.
+// Messwerte in 6 Gruppen zu höchstens 4 teilen (genau 4, wenn alle 24 Felder gemessen sind).
 function cluster(feats, seeds) {
-  let cen = seeds.map(s => [...s]), lab;
+  const N = feats.length; let cen = seeds.map(s => [...s]), lab;
   const cost = (i, c) => fdist(feats[i], cen[c]) ** 2;
   for (let it = 0; it < 12; it++) {
     const pairs = [];
     feats.forEach((_, i) => cen.forEach((_, c) => pairs.push([cost(i, c), i, c])));
     pairs.sort((a, b) => a[0] - b[0]);
-    const n = Array(6).fill(0), l = Array(24).fill(-1);
+    const n = Array(6).fill(0), l = Array(N).fill(-1);
     for (const [, i, c] of pairs) if (l[i] < 0 && n[c] < 4) { l[i] = c; n[c]++; }
     for (let better = true; better;) {
       better = false;
-      for (let i = 0; i < 24; i++) for (let j = i + 1; j < 24; j++) {
-        if (l[i] !== l[j] && cost(i, l[j]) + cost(j, l[i]) < cost(i, l[i]) + cost(j, l[j]) - 1e-6) {
+      for (let i = 0; i < N; i++) {
+        for (let c = 0; c < 6; c++) if (n[c] < 4 && cost(i, c) < cost(i, l[i]) - 1e-6) { n[l[i]]--; n[c]++; l[i] = c; better = true; }
+        for (let j = i + 1; j < N; j++) if (l[i] !== l[j] && cost(i, l[j]) + cost(j, l[i]) < cost(i, l[i]) + cost(j, l[j]) - 1e-6) {
           [l[i], l[j]] = [l[j], l[i]]; better = true;
         }
       }
@@ -230,9 +231,25 @@ function cluster(feats, seeds) {
     const same = lab && l.every((v, i) => v === lab[i]);
     lab = l;
     if (same) break;
-    cen = cen.map((_, c) => [0, 1, 2].map(k => feats.reduce((s, f, i) => s + (l[i] === c ? f[k] : 0), 0) / 4));
+    cen = cen.map((old, c) => n[c] ? [0, 1, 2].map(k => feats.reduce((s, f, i) => s + (l[i] === c ? f[k] : 0), 0) / n[c]) : old);
   }
   return { lab, cen, total: lab.reduce((s, c, i) => s + cost(i, c), 0) };
+}
+
+// Eine nicht gesehene Seite ergänzen: Fünf Seiten legen die sechste eindeutig fest.
+export function complete(st) {
+  const gaps = st.map((c, i) => c < 0 ? i : -1).filter(i => i >= 0); if (!gaps.length) return parseState(st).error ? null : st;
+  if (gaps.length > 4) return null;
+  const left = Array(6).fill(4); for (const c of st) if (c >= 0) left[c]--;
+  if (left.some(v => v < 0)) return null;
+  let found = null, many = false; const t = [...st];
+  const go = k => {
+    if (many) return;
+    if (k === gaps.length) { if (!parseState(t).error) { if (found) many = true; else found = [...t]; } return; }
+    for (let c = 0; c < 6; c++) if (left[c]) { left[c]--; t[gaps[k]] = c; go(k + 1); left[c]++; }
+    t[gaps[k]] = -1;
+  };
+  go(0); return many ? null : found;
 }
 
 function farthestSeeds(feats) {
@@ -244,7 +261,9 @@ function farthestSeeds(feats) {
 // layouts: mögliche Zuordnungen Messwert -> Sticker (verschiedene Haltungen beim
 // zweiten Foto). Findet die billigste Zuordnung, die einen echten Würfel ergibt.
 export function classify(rgbs, layouts) {
-  const feats = rgbs.map(c => feature(...c));
+  // null = Feld nicht gesehen
+  const idx = rgbs.map((c, i) => c ? i : -1).filter(i => i >= 0), N = idx.length;
+  const feats = idx.map(i => feature(...rgbs[i]));
   const a = cluster(feats, PROTO), b = cluster(feats, farthestSeeds(feats));
   const best = a.total <= b.total * 1.05 ? a : b;
   const names = permutations([0, 1, 2, 3, 4, 5])
@@ -253,21 +272,21 @@ export function classify(rgbs, layouts) {
   const lab = best.lab;
   const cost = (i, c) => fdist(feats[i], best.cen[c]) ** 2;
   const swaps = [];
-  for (let i = 0; i < 24; i++) for (let j = i + 1; j < 24; j++) if (lab[i] !== lab[j])
+  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) if (lab[i] !== lab[j])
     swaps.push({ i, j, d: cost(i, lab[j]) + cost(j, lab[i]) - cost(i, lab[i]) - cost(j, lab[j]) });
   swaps.sort((x, y) => x.d - y.d);
   const top = swaps.slice(0, 90);
   const cands = [{ d: 0, s: [] }, ...top.map(s => ({ d: s.d, s: [s] }))];
   for (let x = 0; x < top.length; x++) for (let y = x + 1; y < top.length; y++) cands.push({ d: top[x].d + top[y].d, s: [top[x], top[y]] });
   cands.sort((x, y) => x.d - y.d);
-  const place = (l, layout) => { const st = Array(24).fill(-1); layout.forEach((k, i) => { st[k] = names[l[i]]; }); return st; };
+  const place = (l, layout) => { const st = Array(24).fill(-1); idx.forEach((g, i) => { st[layout[g]] = names[l[i]]; }); return st; };
   const refs = []; names.forEach((q, c) => { refs[q] = best.cen[c]; });
   for (const c of cands) {
     const l = [...lab];
     for (const s of c.s) [l[s.i], l[s.j]] = [l[s.j], l[s.i]];
     for (let k = 0; k < layouts.length; k++) {
-      const st = place(l, layouts[k]);
-      if (!parseState(st).error) return { state: st, refs, valid: true, roll: k, repaired: c.s.length };
+      const st = complete(place(l, layouts[k]));
+      if (st) return { state: st, refs, valid: true, roll: k, repaired: c.s.length };
     }
   }
   return { state: place(lab, layouts[0]), refs, valid: false, roll: 0, repaired: 0 };

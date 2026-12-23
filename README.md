@@ -4,7 +4,7 @@ PWA, die einen 2×2-Zauberwürfel mit der Handykamera löst: zwei Fotos, dann Zu
 
 ## Ablauf
 
-1. **Scannen:** Eine Seite gerade in die Kamera halten, dann den Würfel langsam drehen. Die App findet die farbigen Felder, berechnet daraus die Lage des Würfels und folgt ihm. Verdecken Finger einzelne Felder, reichen die übrigen. Farben zählen nur, wenn eine Seite gerade zur Kamera zeigt.
+1. **Scannen:** Mit dem Handy um den Würfel herumgehen oder ihn vor der Kamera drehen. Die App findet die farbigen Felder, berechnet daraus die Lage des Würfels und folgt ihm. Verdecken Finger einzelne Felder, reichen die übrigen. Fünf Seiten genügen, die sechste wird berechnet.
 2. **Farben prüfen:** Seite für Seite liegt die erkannte Farbe auf dem eigenen Foto, falsche Felder antippen und Farbe wählen. Unmögliche Kombinationen meldet die App.
 3. **Lösen:** „Nächster Hinweis“ schaltet jeweils den nächsten Zug frei. Hat die Kamera den Zug erkannt, wird der Knopf grün. Bei falscher Drehung oder Umgreifen rechnet die App von der echten Stellung aus neu.
 
