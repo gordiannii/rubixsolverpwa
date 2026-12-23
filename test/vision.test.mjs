@@ -1,6 +1,6 @@
 // node test/vision.test.mjs – Würfel mit bekannter Pose in ein Bild rechnen und wiederfinden
 import { STICKERS, MOVES, SOLVED, COLORS, applyMove, classify, FACES } from '../js/cube.js';
-import { guidePose, projector, fitScan, Sampler, readColors, CORNER7, LAYOUTS, Tracker, rot, R0 } from '../js/vision.js';
+import { guidePose, projector, fitScan, Sampler, readColors, CORNER7, LAYOUTS, rot, R0 } from '../js/vision.js';
 const rnd = (a, b) => a + Math.random() * (b - a), pick = a => a[Math.floor(Math.random() * a.length)];
 const cam = { w: 390, h: 520, f: 560 }, K = .5, W = cam.w * K, H = cam.h * K;
 // Strahlverfolgung: echter Würfel, schwarze Fugen (oder keine), Licht, Rauschen, Hintergrund
@@ -45,19 +45,3 @@ for (const gap of [.07, 0]) {
 let amb = 0; const { parseState } = await import('../js/cube.js');
 for (let i = 0; i < 500; i++) { const st = scramble(); if ([1, 2].some(k => { const r = Array(24); LAYOUTS[0].forEach((q, j) => { r[LAYOUTS[k][j]] = st[q]; }); return !parseState(r).error; })) amb++; }
 console.log(`falsche Haltung unbemerkt möglich: ${amb}/500`);
-// Verfolgen
-let lock = 0, tot = 0, det = 0, fp = 0, err = 0, ms = 0; const N = 25;
-for (let i = 0; i < N; i++) {
-  const st = scramble(), mv = pick(MOVES), af = applyMove(st, mv), id = LAYOUTS[0].slice(0, 12);
-  const s0 = render(st, id, guidePose(cam)); const cols = [...readColors(s0, CORNER7.map(projector(guidePose(cam), cam))), ...st.slice(12).map(c => COLORS[c].rgb.map(v => v * .8))];
-  const refs = classify(cols, [[...Array(24).keys()]]).refs, tr = new Tracker(refs);
-  const a = jitter(.4), b = jitter(.4);
-  for (let k = 0; k < 40; k++) {
-    const p = a.map((v, j) => v + (b[j] - v) * (.5 - .5 * Math.cos(k / 12))), smp = render(k < 22 ? st : af, id, p, { f: 610 });
-    const t = performance.now(); tr.update(cam, smp, st, af); ms += performance.now() - t;
-    if (k >= 10) { tot++; if (tr.locked) { lock++; const A = CORNER7.map(projector(tr.pose, cam)), B = CORNER7.map(projector(p, { ...cam, f: 610 })); err += A.reduce((s, q, z) => s + Math.hypot(q[0] - B[z][0], q[1] - B[z][1]), 0) / 7; } }
-    if (k === 21 && tr.turned) fp++;
-  }
-  if (tr.turned) det++;
-}
-console.log(`Verfolgung: erkannt ${lock}/${tot} Bilder, Fehler ${(err / lock).toFixed(1)} px, Zug erkannt ${det}/${N}, Fehlalarm ${fp}, ${(ms / N / 40).toFixed(1)} ms/Bild`);

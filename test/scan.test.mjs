@@ -14,10 +14,13 @@ export function render(state, p, R, o) {
       const sg = v.n[v.ax], t = (sg - eye[v.ax]) / q[v.ax]; if (t < 0) continue;
       const h = eye.map((e, i) => e + q[i] * t), a = [0, 1, 2].filter(i => i !== v.ax); if (a.some(i => Math.abs(h[i]) > 1)) continue;
       const pp = [0, 1, 2].map(i => i === v.ax ? sg : h[i] > 0 ? 1 : -1), e = Math.min(...a.map(i => Math.min(Math.abs(h[i]), 1 - Math.abs(h[i]))));
-      col = e < o.gap ? [26, 26, 29] : COLORS[state[IDX.get(v.F + pp.join())]].rgb.map((c, i) => c * v.L * o.wb[i]); break;
+      // wie ein echter Würfel: schwarzer Rand, zur Mitte gerundete Felder, heller Spalt und Loch in der Mitte
+      const [m1, m2] = a.map(i => Math.abs(h[i])), rad = .22, inn = o.gap, cr = m1 < inn + rad && m2 < inn + rad && Math.hypot(inn + rad - m1, inn + rad - m2) > rad;
+      const hole = Math.hypot(m1, m2) < .11 || (m1 < o.slit && h[a[1]] > 0) || (m2 < o.slit && h[a[0]] < 0);
+      col = hole ? [120, 115, 110].map(c => c * o.dim) : e < o.gap || cr ? [14, 13, 13] : COLORS[state[IDX.get(v.F + pp.join())]].rgb.map((c, i) => c * v.L * o.wb[i] * o.dim); break;
     }
     for (const g of o.fingers) { const u = (X - p[0]) / s, w = (Y - p[1]) / s; if (((u - g[0]) / g[2]) ** 2 + ((w - g[1]) / g[3]) ** 2 < 1) col = [205, 155, 130]; }
-    const k = (y * W + x) * 4; for (let j = 0; j < 3; j++) d8[k + j] = col[j] + rnd(-12, 12); d8[k + 3] = 255;
+    const k = (y * W + x) * 4; for (let j = 0; j < 3; j++) d8[k + j] = col[j] + rnd(-9, 9); d8[k + 3] = 255;
   }
   return new Sampler({ width: W, height: H, data: d8 }, K);
 }
@@ -26,7 +29,7 @@ for (const speed of [2, 4]) {
   let full = 0, right = 0, frames = 0, ms = 0, nf = 0, lost = 0; const why = [];
   for (let i = 0; i < N; i++) {
     let st = SOLVED; for (let k = 0; k < 20; k++) st = applyMove(st, pick(MOVES));
-    const o = { f: rnd(480, 640), gap: rnd(.05, .1), light: (v => v.map(x => x / Math.hypot(...v)))([rnd(-.4, .4), rnd(.2, .8), .8]), wb: [1, rnd(.88, 1), rnd(.75, 1)], tex: rnd(20, 60), bg: [rnd(80, 210), rnd(80, 200), rnd(70, 190)], bg2: [rnd(80, 210), rnd(80, 200), rnd(70, 190)],
+    const o = { f: rnd(480, 640), gap: rnd(.07, .12), slit: rnd(0, .025), dim: pick([1, .8, .55]), light: (v => v.map(x => x / Math.hypot(...v)))([rnd(-.4, .4), rnd(.2, .8), .8]), wb: [1, rnd(.88, 1), rnd(.75, 1)], tex: rnd(20, 60), bg: [rnd(10, 170), rnd(10, 170), rnd(10, 160)], bg2: [rnd(10, 150), rnd(10, 150), rnd(10, 140)],
       fingers: [[-1.15, rnd(-.3, .6), .4, .3], [1.15, rnd(-.3, .6), .4, .3], [rnd(-.3, .3), 1.35, .3, .45]] };
     const scan = new LiveScan(); let R = rot([rnd(-.2, .2), rnd(-.2, .2), rnd(-.15, .15)]), t = 0, n = 0;
     // Weg: 3x zur Seite, dann oben und unten; an jeder Seite kurz halten
@@ -36,9 +39,10 @@ for (const speed of [2, 4]) {
       for (let k = 0; k < steps + 14; k++) {
         if (k < steps && len) R = mul(rot(ax.map(v => v / steps)), R); t++;
         const w = [Math.sin(t / 17) * .1, Math.cos(t / 23) * .1, Math.sin(t / 31) * .08], p = [cam.w / 2 + 25 * Math.sin(t / 19), cam.h / 2 + 20 * Math.cos(t / 27), Math.log(cam.w * size) + .08 * Math.sin(t / 40)];
-        const smp = render(st, p, mul(rot(w), R), o), a = performance.now(); scan.update(cam, smp); ms += performance.now() - a; nf++; if (!scan.locked) lost++; if (!scan.done) n++;
+        const smp = render(st, p, mul(rot(w), R), o), a = performance.now(); scan.update(cam, smp); ms += performance.now() - a; nf++; if (!scan.locked) { lost++; o.lost = (o.lost || 0) + 1; } if (!scan.done) n++;
       }
     }
+    if (process.env.V) console.log('gap', o.gap.toFixed(2), 'slit', o.slit.toFixed(3), 'dim', o.dim, 'size', size.toFixed(2), 'tex', o.tex | 0, 'bg', o.bg.map(v => v | 0).join(), o.bg2.map(v => v | 0).join(), 'licht', o.light.map(v => v.toFixed(1)).join(), 'f', o.f | 0, 'verloren', o.lost || 0, scan.hits.join('/'));
     if (scan.done) { full++; frames += n; const r = classify(scan.shots.flatMap(s => s.rgb), [[...Array(24).keys()]]); if (r.valid && r.state.every((c, k) => c === st[k])) right++; else why.push(r.valid ? 'falsch' : 'ungültig'); } else why.push(scan.hits.join('/'));
   }
   console.log(`${speed}°/Bild: vollständig ${full}/${N}, richtig ${right}/${N}, ohne Halt ${(lost / nf * 100).toFixed(0)} %, ${(ms / nf).toFixed(1)} ms/Bild`, why.join(' '));

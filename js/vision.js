@@ -1,4 +1,4 @@
-// Pose des Würfels im Bild: Projektion, Einpassen beim Scan, Verfolgen beim Lösen.
+// Projektion und Farbmessung; fitScan ist die Reserve für Fotos ohne schwarze Ränder.
 import { STICKERS, FACES, stickerAt, feature, fdist } from './cube.js';
 
 export const mul = (A, B) => A.map(r => [0, 1, 2].map(j => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
@@ -75,29 +75,6 @@ export class Sampler {
     const X = Math.min(w - 1, Math.max(0, Math.round(x * this.k - .5))), Y = Math.min(h - 1, Math.max(0, Math.round(y * this.k - .5)));
     const o = (Y * w + X) * 4; return [d[o], d[o + 1], d[o + 2]];
   }
-  // Hellster Farbkanal (d0) und Abstand zur nächsten schwarzen Kante in Pufferpixeln (dt).
-  // Der Abstand zieht das Modell auch aus größerer Entfernung an die Kanten.
-  prepare() {
-    const { width: w, height: h, data: d } = this.i, N = w * h, a = this.d0 = new Uint8Array(N), t = new Uint8Array(N), b = new Uint8Array(N), D = this.dt = new Float32Array(N);
-    for (let i = 0, o = 0; i < N; i++, o += 4) a[i] = Math.max(d[o], d[o + 1], d[o + 2]);
-    const r = Math.round(Math.min(w, h) * .045);
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { let m = 0; for (let k = Math.max(0, i - r); k <= Math.min(w - 1, i + r); k += 2) { const v = a[j * w + k]; if (v > m) m = v; } t[j * w + i] = m; }
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { let m = 0; for (let k = Math.max(0, j - r); k <= Math.min(h - 1, j + r); k += 2) { const v = t[k * w + i]; if (v > m) m = v; } b[j * w + i] = m; }
-    for (let i = 0; i < N; i++) D[i] = a[i] < 105 && a[i] < b[i] * .48 ? 0 : 99;
-    for (let j = 1; j < h; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; D[k] = Math.min(D[k], D[k - 1] + 1, D[k - w] + 1, D[k - w - 1] + 1.4, D[k - w + 1] + 1.4); }
-    for (let j = h - 2; j >= 0; j--) for (let i = w - 2; i > 0; i--) { const k = j * w + i; D[k] = Math.min(D[k], D[k + 1] + 1, D[k + w] + 1, D[k + w + 1] + 1.4, D[k + w - 1] + 1.4); }
-  }
-  // Kantenabstand, weich zwischen den Pixeln
-  dist(x, y) {
-    if (!this.d0) this.prepare();
-    const { width: w, height: h } = this.i, D = this.dt, X = Math.min(w - 1.01, Math.max(0, x * this.k - .5)), Y = Math.min(h - 1.01, Math.max(0, y * this.k - .5)), i = X | 0, j = Y | 0, u = X - i, v = Y - j, o = j * w + i;
-    return (D[o] * (1 - u) + D[o + 1] * u) * (1 - v) + (D[o + w] * (1 - u) + D[o + w + 1] * u) * v;
-  }
-  index(x, y) {
-    const { width: w, height: h } = this.i;
-    if (!this.d0) this.prepare();
-    return Math.min(h - 1, Math.max(0, Math.round(y * this.k - .5))) * w + Math.min(w - 1, Math.max(0, Math.round(x * this.k - .5)));
-  }
   feat(c) { return feature(c[0], c[1], c[2]); }
   at(q) { const c = this.rgb(q[0], q[1]); return feature(c[0], c[1], c[2]); }
 }
@@ -110,10 +87,10 @@ export const readColors = (smp, pts7) => stickerPoints(pts7, GRID7).map(ps => {
 
 // ---- Kosten ---------------------------------------------------------------
 const VIS = STICKERS.slice(0, 12);
-const IN9 = [], IN5 = [[0, 0], [-.3, -.3], [.3, -.3], [.3, .3], [-.3, .3]];
+const IN9 = [];
 for (const x of [-.33, 0, .33]) for (const y of [-.33, 0, .33]) IN9.push([x, y]);
 const spread = uv => VIS.map(s => { const [a, b] = other(s.n), c = center(s); return uv.map(([x, y]) => add(add(c, a, x), b, y)); });
-const P9 = spread(IN9), P5 = spread(IN5);
+const P9 = spread(IN9);
 // Umriss: je Außenkante vier Punkte knapp innen und knapp außen.
 const RIM = [];
 for (const [i, j, face] of [[1, 4, 'U'], [4, 2, 'U'], [2, 5, 'R'], [5, 3, 'R'], [3, 6, 'F'], [6, 1, 'F']]) {
@@ -149,16 +126,6 @@ function scanCost(p, cam, smp, guide) {
   return v * 1.6 - e / (RIM.length * 40) * .8 - i / 240 * .2 + prior;
 }
 
-// Beim Lösen sind die Farben bekannt.
-export function trackCost(p, cam, smp, state, refs) {
-  if (p[3] ** 2 + p[4] ** 2 + p[5] ** 2 > .5) return 9;
-  const pr = projector(p, cam);
-  let v = 0, o = 0;
-  for (let k = 0; k < 12; k++) { const ref = refs[state[k]]; for (const q of P5[k]) v += Math.min(fdist(smp.at(pr(q)), ref), 60); }
-  for (const r of RIM) o += Math.max(0, 1 - fdist(smp.at(pr(r.o)), refs[state[r.s]]) / 30);
-  return v / 3600 + o / RIM.length * .35;
-}
-
 // Einfache Zufallssuche mit schrumpfender Schrittweite.
 function refine(p, cost, n, size, s0, s1, dim = 6) {
   let best = p, bc = cost(p);
@@ -171,64 +138,11 @@ function refine(p, cost, n, size, s0, s1, dim = 6) {
   return { p: best, c: bc };
 }
 
-export function fitScan(cam, smp, quick = false) {
+export function fitScan(cam, smp) {
   const g = guidePose(cam), size = Math.exp(g[2]), cost = p => scanCost(p, cam, smp, g);
   const starts = [];
   for (const dx of [-.35, 0, .35]) for (const dy of [-.35, 0, .35]) for (const ds of [-.25, -.1, .06])
-    starts.push(refine([g[0] + dx * size, g[1] + dy * size, g[2] + ds, 0, 0, 0], cost, quick ? 40 : 90, size, .3, .08));
+    starts.push(refine([g[0] + dx * size, g[1] + dy * size, g[2] + ds, 0, 0, 0], cost, 90, size, .3, .08));
   starts.sort((a, b) => a.c - b.c);
-  if (quick) return starts.slice(0, 4).map(s => refine(s.p, cost, 260, size, .2, .01)).sort((a, b) => a.c - b.c)[0];
   return starts.slice(0, 10).map(s => refine(s.p, cost, 500, size, .22, .02)).sort((a, b) => a.c - b.c).slice(0, 3).map(s => refine(s.p, cost, 400, size, .08, .005)).sort((a, b) => a.c - b.c)[0];
-}
-
-// Gemessene 12 Felder gegen mögliche Stellungen halten.
-// {hit}: eindeutig erkannt, {clear: true} ohne hit: Würfel gut zu sehen, passt aber zu keiner.
-export function locate(rgbs, refs, cands) {
-  const f = rgbs.map(c => feature(...c));
-  const D = f.map(q => refs.map(ref => Math.min(fdist(q, ref), 60) / 60));
-  const clear = D.every(d => Math.min(...d) < .45);
-  let best = null, bc = 9;
-  const costs = cands.map(c => { let s = 0; for (let i = 0; i < 12; i++) s += D[i][c.st[i]]; return s / 12; });
-  costs.forEach((c, i) => { const v = c + cands[i].cost * .004; if (v < bc) { bc = v; best = i; } });
-  if (costs[best] > .25) return { clear };
-  const see = cands[best].st.slice(0, 12).join();
-  const rival = costs.some((c, i) => c < costs[best] + .06 && cands[i].st.slice(0, 12).join() !== see);
-  return { clear, hit: rival ? null : cands[best].st, cost: costs[best] };
-}
-
-export class Tracker {
-  constructor(refs) { this.refs = refs; this.reset(); }
-  reset() { this.pose = null; this.locked = false; this.bad = 0; this.cand = null; this.afterHits = 0; this.turned = false; }
-  newStep() { this.afterHits = 0; this.turned = false; }
-  // before/after: Zustand vor und nach dem angezeigten Zug
-  update(cam, smp, before, after) {
-    const g = guidePose(cam), size = Math.exp(g[2]);
-    const cB = p => trackCost(p, cam, smp, before, this.refs), cA = p => trackCost(p, cam, smp, after, this.refs);
-    const search = (cost) => {
-      let best = this.cand ? refine(this.cand, cost, 60, size, .15, .04) : { c: 9 };
-      for (let i = 0; i < 5; i++) {
-        const s = [g[0] + (Math.random() - .5) * 1.6 * size, g[1] + (Math.random() - .5) * 1.6 * size, g[2] + (Math.random() - .6) * .6, 0, 0, 0];
-        const r = refine(s, cost, 50, size, .3, .08); if (r.c < best.c) best = r;
-      }
-      return best;
-    };
-    let b, a;
-    if (this.locked) { b = refine(this.pose, cB, 130, size, .12, .008); a = refine(this.pose, cA, 130, size, .12, .008); }
-    else {
-      this.flip = !this.flip;
-      const s = search(this.flip ? cB : cA);
-      b = refine(s.p, cB, 60, size, .1, .02); a = refine(s.p, cA, 60, size, .1, .02);
-    }
-    const w = a.c < b.c ? a : b;
-    if (w.c < .3) {
-      const k = this.locked ? .55 : 1;
-      this.pose = this.pose && this.locked ? this.pose.map((v, i) => v + (w.p[i] - v) * k) : w.p;
-      this.locked = true; this.bad = 0;
-      if (a.c < b.c - .06) this.afterHits++; else if (b.c < a.c - .06) this.afterHits = 0;
-      this.turned = this.afterHits >= 5;
-    } else if (this.locked) { if (++this.bad > 12) { this.locked = false; this.cand = this.pose; } }
-    else this.cand = w.c < .5 ? w.p : null;
-    this.cost = w.c;
-    return this.locked;
-  }
 }

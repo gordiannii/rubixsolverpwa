@@ -4,11 +4,11 @@ PWA, die einen 2×2-Zauberwürfel mit der Handykamera löst: zwei Fotos, dann Zu
 
 ## Ablauf
 
-1. **Scannen:** Eine Seite gerade in die Kamera halten, dann den Würfel langsam drehen. Ein 3D-Modell rastet an den schwarzen Kanten ein und folgt ihm. Farben zählen nur, wenn eine Seite gerade zur Kamera zeigt.
+1. **Scannen:** Eine Seite gerade in die Kamera halten, dann den Würfel langsam drehen. Die App findet die farbigen Felder, berechnet daraus die Lage des Würfels und folgt ihm. Verdecken Finger einzelne Felder, reichen die übrigen. Farben zählen nur, wenn eine Seite gerade zur Kamera zeigt.
 2. **Farben prüfen:** Seite für Seite liegt die erkannte Farbe auf dem eigenen Foto, falsche Felder antippen und Farbe wählen. Unmögliche Kombinationen meldet die App.
 3. **Lösen:** „Nächster Hinweis“ schaltet jeweils den nächsten Zug frei. Hat die Kamera den Zug erkannt, wird der Knopf grün. Bei falscher Drehung oder Umgreifen rechnet die App von der echten Stellung aus neu.
 
-Der Scan braucht schwarze Kanten zwischen den Feldern. Für Würfel ohne solche Kanten gibt es den Weg über zwei Fotos.
+Der Scan braucht einen dunklen Rand um die Felder. Für Würfel ohne diesen Rand gibt es den Weg über zwei Fotos.
 
 Ohne Kamera gehen auch vorhandene Fotos, Farbeingabe von Hand und ein 3D-Modell statt Kamerabild. Alles läuft auf dem Gerät, es werden keine Bilder übertragen.
 
@@ -26,8 +26,10 @@ Nach Änderungen in `sw.js` die Nummer in `CACHE` erhöhen, sonst bleibt die alt
 | Datei | Inhalt |
 | --- | --- |
 | `js/cube.js` | Würfelmodell, Farbzuordnung, Löser (IDA*, immer kürzeste Lösung) |
-| `js/vision.js` | Rahmen einpassen, Farben messen, Würfel im Video verfolgen |
-| `js/scan.js` | Live-Scan: Modell an schwarze Kanten einpassen (Gauß-Newton), Seiten erfassen |
+| `js/detect.js` | Farbige Felder und 2×2-Seiten im Bild finden |
+| `js/pose.js` | Würfellage aus Feldern und Kanten berechnen |
+| `js/vision.js` | Projektion, Farbmessung, Reserve für Fotos |
+| `js/scan.js` | Live-Scan (Seiten lernen und wiedererkennen) und Abgleich beim Lösen |
 | `js/draw.js` | Würfel, Rahmen und Drehpfeil zeichnen |
 | `js/app.js` | Ablauf und Bedienung |
 
