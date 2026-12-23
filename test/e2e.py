@@ -6,10 +6,10 @@ out = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8123', '-d', root], stderr=subprocess.DEVNULL); time.sleep(1)
 CAM = """async () => {
-  const C = await import('/js/cube.js'), V = await import('/js/vision.js'), D = await import('/js/draw.js');
+  const C = await import('/js/cube.js'), V = await import('/js/vision.js'), D = await import('/js/draw.js'), P = await import('/js/pose.js');
   const cv = document.createElement('canvas'); cv.width = 720; cv.height = 960; const g = cv.getContext('2d');
   let st = C.SOLVED; for (const n of ["R","U2","F'","R2","U","F","R'","U"]) st = C.applyMove(st, C.MOVES.find(m => m.name === n));
-  const fake = window.fake = { st, flip: false, mv: 1, C, blank: false, R: null, V };
+  const fake = window.fake = { st, flip: false, mv: 1, C, blank: false, R: null, V, P };
   setInterval(() => {
     const t = performance.now() / 900, w = fake.mv;
     const gr = g.createLinearGradient(0, 0, 720, 960); gr.addColorStop(0, '#b9a78c'); gr.addColorStop(1, '#7d6a55'); g.fillStyle = gr; g.fillRect(0, 0, 720, 960);
@@ -34,7 +34,7 @@ with sync_playwright() as p:
       for (const [ax, deg] of [[1,-90],[1,-90],[1,-90],[0,90],[0,-90],[0,-90]]) { for (let i = 0; i < 30; i++) { const d=[0,0,0]; d[ax]=deg/30*Math.PI/180; fake.R = V.mul(V.rot(d), fake.R); await wait(60); if (ax===1 && deg<0 && i===14 && !window.mid) { window.mid = 1; await wait(300); } } await wait(700); if (!document.querySelector('#livehead')) break; } }''')
     pg.wait_for_selector('[data-act=solve]', timeout=5000); shot('2b-ergebnis')
     assert pg.evaluate("()=>true") and pg.is_enabled('[data-act=solve]'), pg.inner_text('#panel')
-    act('faces'); pg.wait_for_timeout(300); shot('2c-seite'); act('overview')
+    act('debug'); pg.wait_for_timeout(300); shot('2d-debug'); pg.click('#dbgclose'); act('faces'); pg.wait_for_timeout(300); shot('2c-seite'); act('overview')
     pg.evaluate('fake.R=null'); act('solve'); pg.wait_for_function("document.querySelector('#status').textContent==='Würfel erkannt'", timeout=9000); print('Live-Scan passt zum Würfel')
     act('scan'); pg.wait_for_timeout(300); act('photos'); pg.wait_for_timeout(700); shot('2-scan')
     act('snap'); pg.wait_for_selector('[data-act=accept]'); pg.wait_for_timeout(200); shot('3-rahmen')
@@ -52,21 +52,27 @@ with sync_playwright() as p:
     pg.evaluate('fake.flip=false'); act('solve'); pg.wait_for_timeout(1800); shot('7-hinweis')
     n = 0; ADAPT = "document.querySelector('#status').textContent.includes('neu berechnet')"
     turn = lambda name: pg.evaluate('n=>{fake.st=fake.C.applyMove(fake.st,fake.C.MOVES.find(m=>m.name===n))}', name)
+    # Wie ein Mensch: die Seite drehen, auf der der Pfeil im Bild liegt
+    look = lambda name: print('  gedreht:', pg.evaluate('''() => { const { pose, move } = cubeTest(), C = fake.C, V = fake.V, n = C.FACES[move.face];
+      const cam = pose.R.map(r => r[0]*n[0]+r[1]*n[1]+r[2]*n[2]), own = [0,1,2].map(i => Math.round(V.R0[0][i]*cam[0]+V.R0[1][i]*cam[1]+V.R0[2][i]*cam[2]));
+      const face = C.FACE_NAMES.find(f => C.FACES[f].every((v, i) => v === own[i] + 0)); fake.st = C.moveSource(face, move.turns).map(i => fake.st[i]); return face + ' ' + move.turns + (cam[2] > 0 ? '' : ' UNSICHTBAR'); }'''), 'Plan', name)
     while pg.locator('.steps li.now').count():
+        pg.wait_for_timeout(900)
         name = pg.inner_text('.steps li.now')
         if n == 1: # absichtlich falsch herum gedreht
             turn(name[0] + {'': "'", "'": '', '2': ''}[name[1:]]); pg.wait_for_function(ADAPT, timeout=12000); print('falsche Drehung bemerkt'); shot('8b-neu'); name = pg.inner_text('.steps li.now')
         if n == 3: # Würfel anders in die Hand genommen
-            pg.evaluate('()=>{const s=fake.C.candidates([fake.st],0).filter(c=>c.cost===1)[13].st;fake.st=s}'); pg.wait_for_timeout(3000); print('nach Umgreifen weiter'); name = pg.inner_text('.steps li.now')
-        turn(name)
+            pg.evaluate('()=>{const m=fake.P.SYM[13].map,o=Array(24);m.forEach((j,i)=>{o[j]=fake.st[i]});fake.st=o}'); pg.wait_for_timeout(3000); print('nach Umgreifen weiter'); name = pg.inner_text('.steps li.now')
+        look(name)
         pg.wait_for_function("document.querySelector('#status').textContent==='Zug erkannt'", timeout=9000); print(name, 'erkannt')
         if n == 0: shot('8-erkannt')
+        if n == 2: act('debug'); pg.wait_for_timeout(200); shot('14-debug'); pg.click('#dbgclose')
         act('next'); n += 1; pg.wait_for_timeout(700)
         if n == 2:
             act('toggle'); pg.wait_for_timeout(700); shot('9-modell'); act('toggle'); pg.wait_for_timeout(1200)
             pg.evaluate('fake.blank=true'); pg.wait_for_timeout(1500); shot('10-verloren'); pg.evaluate('fake.blank=false'); pg.wait_for_timeout(1500)
         assert n < 30
-    shot('11-fertig'); assert pg.evaluate('fake.C.isSolved(fake.st)'); assert pg.inner_text('h2').startswith('Gelöst')
+    act('debug'); print(pg.inner_text('#debug pre')); pg.click('#dbgclose'); shot('11-fertig'); assert pg.evaluate('fake.C.isSolved(fake.st)'); assert pg.inner_text('h2').startswith('Gelöst')
     act('scan'); pg.wait_for_timeout(300); act('home'); act('manual'); pg.wait_for_timeout(200); shot('12-hand')
     lab = [3, 1, 3, 0, 1, 1, 0, 1, 2, 2, 2, 2]
     for c in lab: pg.click(f'[data-c="{c}"]')

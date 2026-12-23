@@ -29,7 +29,7 @@ export function quarterCW(v, n) {
   return [0, 1, 2].map(i => c[i] + n[i] * d);
 }
 
-function moveSource(face, turns) {
+export function moveSource(face, turns) {
   const n = FACES[face];
   const src = STICKERS.map((_, i) => i);
   STICKERS.forEach((s, i) => {
@@ -50,25 +50,6 @@ for (const face of ['U', 'F', 'R']) for (const turns of [1, 2, 3])
 export const applyMove = (state, move) => move.src.map(i => state[i]);
 export const SOLVED = STICKERS.map(s => FACE_NAMES.indexOf(s.face));
 export const isSolved = st => FACE_NAMES.every((_, f) => st.slice(f * 4, f * 4 + 4).every(c => c === st[f * 4] && c >= 0));
-
-// Alle 24 Arten, denselben Würfel zu halten.
-const TURNS_ALL = (() => {
-  const by = face => STICKERS.map(s => stickerAt(quarterCW(s.p, FACES[face]), quarterCW(s.n, FACES[face]))).reduce((src, to, from) => { src[to] = from; return src; }, []);
-  const gen = [by('U'), by('R')], all = [STICKERS.map((_, i) => i)], seen = new Set([all[0].join()]);
-  for (const a of all) for (const q of gen) { const n = q.map(i => a[i]); if (!seen.has(n.join())) { seen.add(n.join()); all.push(n); } }
-  return all;
-})();
-
-// Welche Stellungen könnte der Würfel gerade haben? Zuerst die erwarteten, dann alle auf dem
-// Lösungsweg, dann mit genau einer falschen Drehung – jeweils in jeder Haltung.
-export function candidates(states, step) {
-  const out = [], seen = new Set();
-  const push = (st, cost) => TURNS_ALL.forEach((t, i) => { const v = t.map(k => st[k]), id = v.join(); if (!seen.has(id)) { seen.add(id); out.push({ st: v, cost: cost + (i ? 1 : 0) }); } });
-  push(states[step], 0); if (states[step + 1]) push(states[step + 1], 0);
-  states.forEach(s => push(s, 2));
-  for (const s of states.slice(Math.max(0, step - 1), step + 2)) for (const m of MOVES) push(applyMove(s, m), 3);
-  return out;
-}
 
 // ---- Ecksteine ----------------------------------------------------------
 const CORNERS = [];

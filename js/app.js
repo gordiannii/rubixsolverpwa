@@ -1,6 +1,7 @@
-import { STICKERS, MOVES, SOLVED, COLORS, applyMove, isSolved, candidates, solve, parseState, classify, feature } from './cube.js';
+import { STICKERS, MOVES, SOLVED, COLORS, applyMove, isSolved, solve, parseState, classify, feature } from './cube.js';
 import { stickerPoints, projectR, homography, guidePose, projector, fitScan, CORNER7, Sampler, readColors, LAYOUTS, R0, stickerQuad } from './vision.js';
-import { LiveScan, SolveView, FACE } from './scan.js';
+import { log, report, sideRows, sides } from './debug.js';
+import { LiveScan, SolveView, FACE, facing } from './scan.js';
 import { findCube, relabel, nearestSym } from './pose.js';
 import { drawCube, drawFrame, framePoints, drawSamples, drawHandles, drawTurn } from './draw.js';
 
@@ -71,7 +72,7 @@ function acceptShot() {
   shots[shot] = { rgb: frozen.rgb, img: frozen.img, w: frozen.w, h: frozen.h, pts };
   if (shot === 0) { shot = 1; return enterScan(); }
   const r = classify([...shots[0].rgb, ...shots[1].rgb], LAYOUTS);
-  lab = LAYOUTS[r.roll].map(k => r.state[k]);
+  lab = LAYOUTS[r.roll].map(k => r.state[k]); scanned = null; log.reset(); log.add(`Zwei Fotos, gültig ${r.valid}, umsortiert ${r.repaired}`);
   derive(); sel = -1; side = 0;
   go(r.valid ? 'check' : 'face');
 }
@@ -97,9 +98,10 @@ function finishLive(now) {
   const got = scan.shots.map((q, f) => scan.sideDone(f) ? q : null);
   const r = classify(got.flatMap(q => q?.rgb ?? [null, null, null, null]), [LAYOUTS[0].map((_, i) => i)]);
   if ((!r.valid || r.repaired) && !all) return; // im Zweifel lieber noch die sechste Seite sehen
-  pics = got; pics.forEach((q, f) => { if (q) q.seen = scan.known.slice(f * 4, f * 4 + 4).map(v => v ?? []); });
+  pics = got; pics.forEach((q, f) => { if (q) q.count = scan.hits[f]; if (q) q.seen = scan.known.slice(f * 4, f * 4 + 4).map(v => v ?? []); });
   scan = null; stopCamera(); navigator.vibrate?.([40, 50, 40]);
-  lab = r.state; derive(); sel = -1; side = 0; go(r.valid ? 'check' : 'face');
+  lab = r.state; scanned = [...lab]; log.reset(); log.add(`Live-Scan fertig, gültig ${r.valid}, umsortiert ${r.repaired}, Bilder je Seite ${pics.map(q => q ? q.count : 0).join('/')}`);
+  derive(); sel = -1; side = 0; go(r.valid ? 'check' : 'face');
 }
 async function enterScan() { go((await startCamera()) ? 'scan' : 'nocam'); }
 
@@ -170,23 +172,32 @@ function plan(from) {
   states = [from]; for (const m of moves) states.push(applyMove(states.at(-1), m));
   step = 0; return true;
 }
-let adapted = 0, unknown = 0;
+let adapted = 0, unknown = 0, sureAt = -1e9, hiddenSince = 0, scanned = null, before_ = '';
 // Der echte Würfel zeigt eine andere Stellung als gedacht: von dort neu lösen.
-function adopt(now, st) {
-  const same = candidates([states[step]], 0).some(c => c.cost <= 1 && c.st.join() === st.join()); // nur anders gehalten
-  if (!same) adapted = now;
+function adopt(now, st, why) {
+  log.add(`${why}: ${sides(st)}`);
   if (isSolved(st)) { moves = []; states = [st]; return finish(); }
-  if (!plan(st)) return;
-  tracker.expect(states, step); turnedShown = false; t0 = now; if (!same) navigator.vibrate?.([30, 60, 30]); render();
+  if (!plan(st)) return log.add('nicht lösbar');
+  log.add('neuer Plan: ' + moves.map(m => m.name).join(' '));
+  tracker.expect(states, step); turnedShown = false; t0 = now; hiddenSince = 0; render();
 }
-function finish() { stopCamera(); keepAwake(false); go('done'); }
+// Seitenname nach dem, was man gerade im Bild sieht
+function sideWord(face, R) {
+  const n = FACE[FACES_ORDER.indexOf(face)].n, [x, y, z] = R.map(q => q[0] * n[0] + q[1] * n[1] + q[2] * n[2]);
+  return z > .85 ? 'Vordere Seite' : Math.abs(y) > Math.abs(x) ? (y > 0 ? 'Obere Seite' : 'Untere Seite') : x > 0 ? 'Rechte Seite' : 'Linke Seite';
+}
+const FACES_ORDER = ['U', 'F', 'R', 'D', 'B', 'L'];
+function finish() {
+  log.add('Ende, erwartet gelöst: ' + sides(states.at(-1))); stopCamera(); keepAwake(false); go('done'); }
 async function startSolve() {
   if (!plan(state)) return;
-  adapted = 0; total = moves.length; if (!moves.length) return go('done');
+  adapted = 0; sureAt = -1e9; seenNow = null; log.add('Lösung ab ' + sides(state)); log.add('Plan: ' + moves.map(m => m.name).join(' '));
+  total = moves.length; if (!moves.length) return go('done');
   tracker = new SolveView(refs); tracker.expect(states, 0); turnedShown = false; t0 = performance.now();
   live = await startCamera(); keepAwake(true); go('solve');
 }
 function next() {
+  log.add(`Weiter nach Zug ${step + 1} ${moves[step].name}${turnedShown ? ' (Zug erkannt)' : live ? ' (Zug NICHT erkannt)' : ' (3D-Modell)'}`);
   step++; adapted = 0; turnedShown = false; tracker.expect(states, Math.min(step, moves.length - 1)); t0 = performance.now();
   if (step >= moves.length) finish(); else render();
 }
@@ -227,16 +238,18 @@ function render() {
     h = `<h2>${p ? 'Farben anpassen' : 'Stimmen die Farben?'}</h2>${p ? `<p class="warn">${p}</p>` : '<p>Vergleiche mit deinem Würfel. Tippe auf eine Seite, um sie zu korrigieren.</p>'}
       <div class="row">${button('faces', 'Seiten anpassen', p ? 'main' : '')}${button('solve', 'Lösung zeigen', p ? '' : 'main', p ? 'disabled' : '')}</div>
       <div class="links">${button('home', 'Von vorn', 'text')}</div>`;
+    tools.innerHTML = button('debug', 'Debug');
   }
   if (mode === 'solve') {
     const m = moves[step];
     h = `<ol class="steps" aria-label="Zug ${step + 1} von ${moves.length}">${moves.map((q, i) => `<li class="${i < step ? 'done' : i === step ? 'now' : ''}">${i <= step ? q.name : ''}</li>`).join('')}</ol>
-      <h2>${SIDE[m.face]}: ${HOW[m.turns]}</h2>
+      <h2><span id="turnside">${SIDE[m.face]}</span>: ${HOW[m.turns]}</h2>
       <div class="links"><p>Zug ${step + 1} von ${moves.length}</p>${button('scan', 'Mein Würfel sieht anders aus', 'text')}</div>
       <div class="row">${button('back', 'Zurück', '', step ? '' : 'disabled')}${button('next', step + 1 < moves.length ? 'Nächster Hinweis' : 'Fertig', 'main')}</div>`;
-    tools.innerHTML = button('toggle', live ? '3D-Modell' : 'Kamera');
+    tools.innerHTML = button('debug', 'Debug') + button('toggle', live ? '3D-Modell' : 'Kamera');
     mini.hidden = !live;
   }
+  if (mode === 'done') tools.innerHTML = button('debug', 'Debug');
   if (mode === 'done') h = `<h2>${total ? 'Gelöst!' : 'Dein Würfel ist schon gelöst'}</h2><p>${total ? 'Sieht dein Würfel anders aus, ging unterwegs etwas daneben. Scanne ihn neu, die App löst ihn von dort weiter.' : 'Verdrehe ihn und scanne ihn noch einmal.'}</p>
     <div class="row">${moves.length ? button('undo', 'Letzter Zug') : ''}${button('scan', 'Neuer Scan', 'main')}</div>`;
   panel.innerHTML = h; panel.className = mode === 'live' ? 'slim' : '';
@@ -259,14 +272,15 @@ const ACT = {
   accept: acceptShot,
   color(b) {
     if (sel < 0) return setStatus('Erst ein Feld antippen');
-    lab[sel] = +b.dataset.c; derive();
+    log.add(`Feld ${sel} von Hand: ${COLORS[lab[sel]]?.name ?? 'leer'} zu ${COLORS[+b.dataset.c].name}`); lab[sel] = +b.dataset.c; derive();
     // Beim Eingeben von Hand weiter zum nächsten leeren Feld, beim Korrigieren stehen bleiben
     const e = lab.indexOf(-1, sel) >= 0 ? lab.indexOf(-1, sel) : lab.indexOf(-1);
     if (e >= 0) { sel = e; side = e >> 2; } else if (!shots.length && !pics) return ACT.overview();
     render();
   },
   solve: startSolve, next,
-  back() { step--; turnedShown = false; tracker.expect(states, step); t0 = performance.now(); render(); },
+  debug: openDebug,
+  back() { log.add('Zurück'); step--; turnedShown = false; tracker.expect(states, step); t0 = performance.now(); render(); },
   async undo() { step = moves.length - 1; turnedShown = false; tracker = new SolveView(refs); tracker.expect(states, step); live = await startCamera(); keepAwake(true); t0 = performance.now(); go('solve'); },
   async toggle(b) {
     if (live) { live = false; stopCamera(); } else { live = await startCamera(); if (!live) { render(); setStatus('Keine Kamera freigegeben'); return; } tracker.bad = 99; tracker.pose = null; }
@@ -418,25 +432,58 @@ function solveFrame(now) {
   if (video.currentTime !== lastFrame) {
     lastFrame = video.currentTime;
     seenNow = tracker.update(cam, sampler(video, vw, vh, W, H, 230 / Math.min(W, H)));
-    const { state: st, n } = seenNow, id = st?.join();
-    unknown = seenNow.pose && !st ? unknown + 1 : 0;
-    if (st) {
-      const is = id === before.join() ? 'before' : id === after.join() ? 'after' : 'else';
-      if (is === 'after' && n >= 3 && !turnedShown) { turnedShown = true; navigator.vibrate?.(40); panel.querySelector('[data-act=next]')?.classList.add('go'); }
-      if (is === 'before' && n >= 3 && turnedShown) { turnedShown = false; panel.querySelector('[data-act=next]')?.classList.remove('go'); }
-      if (is === 'else' && n >= 8) return adopt(now, st);
+    const { state: st, kind, n, pose } = seenNow, tag = (kind ?? (pose ? 'unklar' : 'kein Würfel')) + (kind && kind !== 'before' && kind !== 'after' ? ' ' + sides(st) : '');
+    if (n >= 3 || !kind) { if (tag !== before_ && (kind || now - sureAt > 1500)) { before_ = tag; log.add(`Kamera sieht: ${tag} (Zug ${step + 1} ${m.name})`); } }
+    unknown = pose && !kind ? unknown + 1 : 0;
+    if (kind) sureAt = now;
+    if (kind === 'after' && n >= 3 && !turnedShown) { turnedShown = true; navigator.vibrate?.(40); panel.querySelector('[data-act=next]')?.classList.add('go'); }
+    if (kind === 'before' && n >= 3 && turnedShown) { turnedShown = false; panel.querySelector('[data-act=next]')?.classList.remove('go'); }
+    if ((kind === 'path' || kind === 'wrong') && n >= 8) { adapted = now; navigator.vibrate?.([30, 60, 30]); return adopt(now, st, 'Andere Stellung'); }
+    // Zu drehende Seite ist von hier nicht zu sehen: Plan auf den Blickwinkel umschreiben
+    if (kind === 'before' && n >= 3) {
+      const see = facing(projectR(pose.p, pose.R, cam), FACE[FACES_ORDER.indexOf(m.face)].n);
+      if (see > .13 || nearestSym(pose.R, R0)[0] === 0) hiddenSince = 0; else if (!hiddenSince) hiddenSince = now;
+      if (hiddenSince && (now - hiddenSince > 500 || (step === 0 && !turnedShown))) return adopt(now, tracker.turnTo(R0, st), 'Neuer Blickwinkel');
+      const e = $('#turnside'), w = sideWord(m.face, pose.R); if (e && n % 10 === 3 && e.textContent !== w) e.textContent = w;
     }
   }
-  const pose = seenNow?.pose, pr = pose ? projectR(pose.p, pose.R, cam) : projector(guidePose(cam), cam);
-  if (turnedShown) { if (pose) drawFrame(g, framePoints(pr)); setStatus('Zug erkannt', true); }
+  // Pfeil nur zeigen, wenn die Stellung wirklich bestätigt ist
+  const pose = seenNow?.pose, pr = pose ? projectR(pose.p, pose.R, cam) : null;
+  const sure = pose && now - sureAt < 1200 && facing(pr, FACE[FACES_ORDER.indexOf(m.face)].n) > .1;
+  if (turnedShown) { if (pr) drawFrame(g, framePoints(pr)); setStatus('Zug erkannt', true); }
   else {
-    if (!pose) drawFrame(g, framePoints(pr), { dash: true, alpha: .9 });
-    drawTurn(g, pr, m, t);
-    setStatus(adapted && now - adapted < 6000 ? 'Würfel war anders gedreht. Weg neu berechnet.' : !pose ? 'Zeige drei Seiten des Würfels' : unknown > 60 ? 'Diese Stellung passt nicht zum Scan. Bitte neu scannen.' : 'Würfel erkannt', false);
+    if (sure) drawTurn(g, pr, m, t); else drawFrame(g, framePoints(projector(guidePose(cam), cam)), { dash: true, alpha: .9 });
+    setStatus(adapted && now - adapted < 6000 ? 'Würfel war anders gedreht. Weg neu berechnet.' : sure ? 'Würfel erkannt' : unknown > 60 || seenNow?.unsure ? 'Prüfe Stellung. Zeige drei Seiten möglichst ohne Glanz.' : 'Zeige drei Seiten des Würfels', false);
   }
   drawMini(turnedShown ? after : before);
 }
 let seenNow = null;
+
+// ---- Debug ---------------------------------------------------------------------
+function modelLab() { return pics ? lab : state; }
+function cropSide(c, f, size, order) { // Seite entzerrt ins Quadrat zeichnen
+  const q = pics[f], X = homography(q.pts), uv = order.map(k => FACE[f].uv[k % 4]), [a, b, d] = uv; // links oben, rechts oben, links unten
+  const e = [2 * (b[0] - a[0]), 2 * (b[1] - a[1])], v = [2 * (d[0] - a[0]), 2 * (d[1] - a[1])], o = [a[0] - e[0] / 4 - v[0] / 4, a[1] - e[1] / 4 - v[1] / 4], N = 12, k = q.img.width / q.w;
+  const P = (i, j) => { const p = X(o[0] + e[0] * i / N + v[0] * j / N, o[1] + e[1] * i / N + v[1] * j / N); return [p[0] * k, p[1] * k]; }, s = size / N;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const p = P(i, j), r = P(i + 1, j), l = P(i, j + 1), ax = r[0] - p[0], ay = r[1] - p[1], bx = l[0] - p[0], by = l[1] - p[1], D = ax * by - ay * bx; if (Math.abs(D) < 1e-6) continue;
+    c.save(); c.beginPath(); c.rect(i * s, j * s, s + .7, s + .7); c.clip();
+    const A = by * s / D, B = -ay * s / D, C = -bx * s / D, E = ax * s / D; c.transform(A, B, C, E, i * s - A * p[0] - C * p[1], j * s - B * p[0] - E * p[1]);
+    c.drawImage(q.img, 0, 0); c.restore();
+  }
+}
+globalThis.cubeTest = () => ({ pose: seenNow?.pose, move: moves[step] }); // nur für test/e2e.py
+function openDebug() {
+  const d = $('#debug'), text = report({ scanned, lab: modelLab(), pics, moves, states, step });
+  d.querySelector('#dbgsides').replaceChildren(...sideRows(modelLab(), pics, cropSide)); d.querySelector('pre').textContent = text;
+  d.showModal(); d.scrollTop = 0;
+}
+$('#dbgcopy').addEventListener('click', async e => {
+  const b = e.currentTarget, t = $('#debug pre').textContent;
+  try { await navigator.clipboard.writeText(t); b.textContent = 'Kopiert'; } catch { getSelection().selectAllChildren($('#debug pre')); b.textContent = 'Text ist markiert'; }
+  setTimeout(() => { b.textContent = 'Text kopieren'; }, 2000);
+});
+$('#dbgclose').addEventListener('click', () => $('#debug').close());
 
 render(); requestAnimationFrame(frame);
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});

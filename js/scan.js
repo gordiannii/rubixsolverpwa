@@ -1,7 +1,7 @@
 // Live-Scan: Aus den gefundenen Feldern wird in jedem Bild die Würfellage berechnet. Während
 // man dreht, lernt der Scan Seite für Seite dazu und erkennt gelernte Seiten wieder.
-import { STICKERS, FACES, FACE_NAMES, feature, fdist, candidates } from './cube.js';
-import { projectR, add, other, R0 } from './vision.js';
+import { STICKERS, FACES, FACE_NAMES, MOVES, applyMove, feature, fdist } from './cube.js';
+import { projectR, add, other } from './vision.js';
 import { findCube, relabel, nearestSym, angle, SYM } from './pose.js';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -11,7 +11,7 @@ export const FACE = FACE_NAMES.map((name, f) => {
 });
 // Abstand zur ähnlichsten von mehreren gemerkten Farbvarianten (Glanz, Schatten), 0..1
 const near = (f, list) => { let m = 60; for (const v of list) m = Math.min(m, fdist(f, v)); return m / 60; };
-const facing = (pr, n) => { const v = add(pr.eye, n, -1); return dot(v, n) / Math.hypot(...v); };
+export const facing = (pr, n) => { const v = add(pr.eye, n, -1); return dot(v, n) / Math.hypot(...v); };
 const FRONT = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
 const NEED = 3; // so viele Bilder je Feld
@@ -97,29 +97,51 @@ export class LiveScan {
   }
 }
 
-// Beim Lösen: Lage und tatsächliche Stellung des Würfels in jedem Bild.
+// Beim Lösen: Lage und tatsächliche Stellung in jedem Bild. Die Seiten behalten ihre Namen aus
+// dem Plan, egal von wo man schaut – sonst würde der Pfeil auf die falsche Seite zeigen.
 export class SolveView {
-  constructor(refs) { this.refs = refs; this.pose = null; this.bad = 99; this.cands = null; this.id = ''; this.n = 0; }
-  expect(states, step) { this.states = states; this.step = step; this.cands = null; this.n = 0; this.id = ''; }
-  // Liefert {pose, state, n}: state ist die erkannte Stellung, n wie viele Bilder in Folge
-  update(cam, smp) {
-    const recent = this.bad < 8, r = findCube(cam, smp, recent ? this.pose : null); this.patches = r.patches;
-    if (!r.cube) { this.n = 0; if (++this.bad >= 8) this.pose = null; return { pose: this.pose }; }
-    // Benennung so, dass oben/links/rechts den Seiten U/F/R entspricht; nahe der Grenze nicht springen
-    let k = nearestSym(r.cube.R, R0)[0];
-    if (recent) { const [j, d] = nearestSym(r.cube.R, this.pose.R); if (d < .6 && angle(relabel(r.cube, j).R, R0) < 1.05) k = j; }
-    this.pose = relabel(r.cube, k); this.bad = 0;
-    const st = this.pose.pairs.length >= 7 ? this.locate() : null, id = st ? st.join() : '';
-    this.n = st && id === this.id ? this.n + 1 : st ? 1 : 0; this.id = id;
-    return { pose: this.pose, state: st, n: this.n };
+  constructor(refs) { this.refs = refs; this.pose = null; this.bad = 99; this.id = ''; this.n = 0; }
+  expect(states, step) {
+    this.n = 0; this.id = ''; this.base = []; const seen = new Set();
+    const push = (st, kind, c) => { const id = st.join(); if (!seen.has(id)) { seen.add(id); this.base.push({ st, kind, c, id }); } };
+    push(states[step], 'before', 0); if (states[step + 1]) push(states[step + 1], 'after', 0);
+    states.forEach(st => push(st, 'path', .015));
+    for (const st of states.slice(Math.max(0, step - 1), step + 2)) for (const m of MOVES) push(applyMove(st, m), 'wrong', .02);
   }
-  locate() {
-    this.cands ??= candidates(this.states, this.step);
-    const P = this.pose.pairs, D = P.map(({ q }) => { const f = feature(...q.rgb); return this.refs.map(r => near(f, Array.isArray(r[0]) ? r : [r])); });
-    const cost = this.cands.map(c => P.reduce((s, { i }, n) => s + D[n][c.st[i]], 0) / P.length);
-    let b = 0; cost.forEach((c, i) => { if (c + this.cands[i].cost * .004 < cost[b] + this.cands[b].cost * .004) b = i; });
-    if (cost[b] > .25) return null;
-    const see = c => P.map(({ i }) => c.st[i]).join(), mine = see(this.cands[b]);
-    return cost.some((c, i) => c < cost[b] + .05 && see(this.cands[i]) !== mine) ? null : this.cands[b].st;
+  update(cam, smp) {
+    const r = findCube(cam, smp, this.bad < 8 ? this.pose : null); this.patches = r.patches;
+    if (!r.cube) { this.n = 0; this.bad++; return { pose: this.bad < 8 ? this.pose : null }; }
+    const hit = this.identify(r.cube);
+    if (hit.k < 0 && this.odd > 12) { this.odd++; this.n = 0; return { pose: this.pose }; }
+    if (hit.k < 0) { this.n = 0; this.bad++; return { pose: null, unsure: true, cost: hit.cost }; }
+    this.pose = relabel(r.cube, hit.k); this.bad = 0; this.odd = hit.base ? 0 : (this.odd || 0) + 1;
+    const b = hit.base; this.n = b && b.id === this.id ? this.n + 1 : b ? 1 : 0; this.id = b ? b.id : '';
+    return { pose: this.pose, state: b?.st, kind: b?.kind, n: this.n, cost: hit.cost };
+  }
+  identify(cube) {
+    const P = cube.pairs, D = P.map(({ q }) => { const f = feature(...q.rgb); return this.refs.map(r => near(f, Array.isArray(r[0]) ? r : [r])); });
+    let ks = SYM.map((_, k) => k), dist = ks.map(() => 0), held = false;
+    if (this.pose) {
+      dist = SYM.map((_, k) => angle(relabel(cube, k).R, this.pose.R));
+      const near = dist.indexOf(Math.min(...dist));
+      // Passt die gehaltene Benennung lange zu keiner Stellung, wurde schnell umgegriffen: neu suchen
+      if (this.bad < 6 && dist[near] < .35 + this.bad * .02 && !(this.odd > 12 && this.odd % 3 === 0)) { ks = [near]; held = true; }
+    }
+    const all = [];
+    for (const k of ks) for (const base of this.base) {
+      let c = 0; P.forEach(({ i }, n) => { c += D[n][base.st[SYM[k].map[i]]]; });
+      c /= P.length; all.push({ k, base, cost: c, v: c + base.c + (this.pose && !(this.odd > 12) ? Math.min(dist[k], 1.6) * .05 : 0) });
+    }
+    all.sort((x, y) => x.v - y.v); const b = all[0];
+    const look = h => P.map(({ i }) => h.base.st[SYM[h.k].map[i]]).join(), full = h => SYM[h.k].map.map(j => h.base.st[j]).join();
+    const mine = look(b), whole = full(b), few = P.length < (held ? 5 : 7);
+    const rival = all.some(h => h.v < b.v + .04 && (h.k !== b.k ? full(h) !== whole || h.base.kind !== b.base.kind : look(h) !== mine));
+    if (few || b.cost > .27 || rival) return { k: held ? ks[0] : -1, base: null, cost: b.cost };
+    return { k: b.k, base: b.base, cost: b.cost };
+  }
+  // Plan auf den jetzigen Blickwinkel umschreiben: liefert dieselbe Stellung in neuer Benennung
+  turnTo(R, st) {
+    const [k] = nearestSym(this.pose.R, R), out = Array(24); SYM[k].map.forEach((j, i) => { out[j] = st[i]; });
+    this.pose = relabel(this.pose, k); return out;
   }
 }

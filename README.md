@@ -30,10 +30,15 @@ Nach Änderungen in `sw.js` die Nummer in `CACHE` erhöhen, sonst bleibt die alt
 | `js/pose.js` | Würfellage aus Feldern und Kanten berechnen |
 | `js/vision.js` | Projektion, Farbmessung, Reserve für Fotos |
 | `js/scan.js` | Live-Scan (Seiten lernen und wiedererkennen) und Abgleich beim Lösen |
+| `js/debug.js` | Protokoll und Debug-Anzeige |
 | `js/draw.js` | Würfel, Rahmen und Drehpfeil zeichnen |
 | `js/app.js` | Ablauf und Bedienung |
 
 Der Löser dreht nur oben, links und rechts (U, F, R). Die Ecke hinten unten bleibt liegen, deshalb muss man den Würfel nie umgreifen.
+
+## Debug
+
+Der Knopf „Debug“ (Farbübersicht, Lösen, Ende) zeigt je Seite Foto und erkannte Farbe, den Plan mit allen Zwischenstellungen und ein Protokoll. „Text kopieren“ legt alles in die Zwischenablage.
 
 ## Tests
 
