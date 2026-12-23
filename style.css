@@ -24,7 +24,9 @@ button.main.go { background: var(--ok); }
 button:disabled { opacity: .4; cursor: default; }
 button:focus-visible, #stage:focus-visible { outline: 3px solid var(--signal); outline-offset: 2px; }
 button.text { background: none; min-height: 44px; padding: 0 4px; text-decoration: underline; text-underline-offset: 3px; font-weight: 500; }
-.links { display: flex; justify-content: space-between; gap: 12px; }
+.links { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.links button { text-align: right; }
+.links button:first-child { text-align: left; }
 .steps { display: flex; gap: 5px; list-style: none; margin: 0; padding: 0; }
 .steps li { flex: 1; max-width: 44px; height: 30px; display: grid; place-items: center; border-radius: 4px; font-size: 15px; font-weight: 600; border: 2px solid var(--line); color: var(--soft); }
 .steps li.done { background: var(--line); }

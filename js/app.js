@@ -1,5 +1,5 @@
-import { STICKERS, MOVES, SOLVED, COLORS, applyMove, solve, parseState, classify, feature } from './cube.js';
-import { stickerPoints, guidePose, projector, fitScan, Sampler, readColors, Tracker, LAYOUTS, stickerQuad } from './vision.js';
+import { STICKERS, MOVES, SOLVED, COLORS, applyMove, isSolved, candidates, solve, parseState, classify, feature } from './cube.js';
+import { stickerPoints, guidePose, projector, fitScan, locate, CORNER7, Sampler, readColors, Tracker, LAYOUTS, stickerQuad } from './vision.js';
 import { drawCube, drawFrame, framePoints, drawSamples, drawHandles, drawTurn } from './draw.js';
 
 const $ = s => document.querySelector(s);
@@ -12,7 +12,7 @@ let W = 0, H = 0, dpr = 1;
 let mode = 'home', shot = 0, shots = [], frozen = null, pts = null, active = -1;
 // lab: Farben in Foto-Reihenfolge (0–11 Foto 1, 12–23 Foto 2, je 4 pro Seite); state: derselbe Würfel im festen Modell
 let lab = Array(24).fill(-1), state = [...lab], refs = DEFAULT_REFS, sel = -1, side = 0, note = '';
-let states = [], moves = [], step = 0, tracker = null, live = false, turnedShown = false, t0 = 0;
+let total = 0, states = [], moves = [], step = 0, tracker = null, live = false, turnedShown = false, t0 = 0;
 let demo = { st: SOLVED, seq: [], i: 0, t: 0 };
 
 // ---- Kamera -----------------------------------------------------------------
@@ -137,16 +137,40 @@ function problem() {
 }
 
 // ---- Lösen -------------------------------------------------------------------
+function plan(from) {
+  moves = solve(from); if (!moves) return false;
+  states = [from]; for (const m of moves) states.push(applyMove(states.at(-1), m));
+  step = 0; cands = null; look = { at: 0, id: '', n: 0, lost: 0 }; return true;
+}
+let cands = null, look = { at: 0, id: '', n: 0, lost: 0 }, adapted = 0;
+// Etwa jede Sekunde: Stimmt der echte Würfel noch mit der Rechnung überein? Wenn nicht, von dort neu lösen.
+function compare(now, cam, smp, ok) {
+  if (now - look.at < (ok ? 450 : 800)) return;
+  look.at = now;
+  cands ??= candidates(states, step);
+  const p = ok ? tracker.pose : fitScan(cam, smp, true).p;
+  const r = locate(readColors(smp, CORNER7.map(projector(p, cam))), refs, cands);
+  if (!r.hit) { look.n = 0; look.id = ''; look.lost = r.clear && !ok ? look.lost + 1 : Math.max(0, look.lost - 1); return; }
+  look.lost = 0;
+  const id = r.hit.join();
+  if (id === states[step].join() || id === states[step + 1].join()) { look.n = 0; look.id = ''; if (!ok) { tracker.pose = p; tracker.locked = true; tracker.bad = 0; } return; }
+  look.n = id === look.id ? look.n + 1 : 1; look.id = id;
+  if (look.n < 3) return;
+  adapted = now; if (isSolved(r.hit)) { moves = []; states = [r.hit]; return finish(); }
+  if (!plan(r.hit)) return;
+  tracker.newStep(); tracker.pose = p; tracker.locked = true; tracker.bad = 0; turnedShown = false; t0 = now;
+  navigator.vibrate?.([30, 60, 30]); render();
+}
+function finish() { stopCamera(); keepAwake(false); go('done'); }
 async function startSolve() {
-  moves = solve(state); if (!moves) return;
-  states = [state]; for (const m of moves) states.push(applyMove(states.at(-1), m));
-  step = 0; if (!moves.length) return go('done');
+  if (!plan(state)) return;
+  adapted = 0; total = moves.length; if (!moves.length) return go('done');
   tracker = new Tracker(refs); turnedShown = false; t0 = performance.now();
   live = await startCamera(); keepAwake(true); go('solve');
 }
 function next() {
-  step++; turnedShown = false; tracker.newStep(); t0 = performance.now();
-  if (step >= moves.length) { stopCamera(); keepAwake(false); go('done'); } else render();
+  step++; cands = null; look.n = look.lost = 0; adapted = 0; turnedShown = false; tracker.newStep(); t0 = performance.now();
+  if (step >= moves.length) finish(); else render();
 }
 const SIDE = { U: 'Obere Seite', F: 'Linke Seite', R: 'Rechte Seite' };
 const HOW = { 1: 'eine Vierteldrehung im Uhrzeigersinn', 2: 'eine halbe Drehung', 3: 'eine Vierteldrehung gegen den Uhrzeigersinn' };
@@ -188,12 +212,12 @@ function render() {
     const m = moves[step];
     h = `<ol class="steps" aria-label="Zug ${step + 1} von ${moves.length}">${moves.map((q, i) => `<li class="${i < step ? 'done' : i === step ? 'now' : ''}">${i <= step ? q.name : ''}</li>`).join('')}</ol>
       <h2>${SIDE[m.face]}: ${HOW[m.turns]}</h2>
-      <p>Zug ${step + 1} von ${moves.length}. Halte den Würfel wie im ersten Foto.</p>
+      <div class="links"><p>Zug ${step + 1} von ${moves.length}</p>${button('scan', 'Mein Würfel sieht anders aus', 'text')}</div>
       <div class="row">${button('back', 'Zurück', '', step ? '' : 'disabled')}${button('next', step + 1 < moves.length ? 'Nächster Hinweis' : 'Fertig', 'main')}</div>`;
     tools.innerHTML = button('toggle', live ? '3D-Modell' : 'Kamera');
     mini.hidden = !live;
   }
-  if (mode === 'done') h = `<h2>${moves.length ? `Gelöst in ${moves.length} ${moves.length === 1 ? 'Zug' : 'Zügen'}` : 'Dein Würfel ist schon gelöst'}</h2><p>${moves.length ? 'Kürzer geht es von deiner Stellung aus nicht.' : 'Verdrehe ihn und scanne ihn noch einmal.'}</p>
+  if (mode === 'done') h = `<h2>${total ? 'Gelöst!' : 'Dein Würfel ist schon gelöst'}</h2><p>${total ? 'Sieht dein Würfel anders aus, ging unterwegs etwas daneben. Scanne ihn neu, die App löst ihn von dort weiter.' : 'Verdrehe ihn und scanne ihn noch einmal.'}</p>
     <div class="row">${moves.length ? button('undo', 'Letzter Zug') : ''}${button('scan', 'Neuer Scan', 'main')}</div>`;
   panel.innerHTML = h;
   resize();
@@ -221,8 +245,8 @@ const ACT = {
     render();
   },
   solve: startSolve, next,
-  back() { step--; turnedShown = false; tracker.newStep(); t0 = performance.now(); render(); },
-  async undo() { step = moves.length - 1; tracker.reset(); live = await startCamera(); keepAwake(true); t0 = performance.now(); go('solve'); },
+  back() { step--; cands = null; look.n = 0; turnedShown = false; tracker.newStep(); t0 = performance.now(); render(); },
+  async undo() { step = moves.length - 1; cands = null; look.n = 0; tracker.reset(); live = await startCamera(); keepAwake(true); t0 = performance.now(); go('solve'); },
   async toggle(b) {
     if (live) { live = false; stopCamera(); } else { live = await startCamera(); if (!live) { render(); setStatus('Keine Kamera freigegeben'); return; } tracker.reset(); }
     render();
@@ -336,7 +360,10 @@ function solveFrame(now) {
   const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
   const c = cover(vw, vh); g.drawImage(video, c.x, c.y, c.w, c.h);
   const cam = { w: W, h: H, f: c.f };
-  const ok = tracker.update(cam, sampler(video, vw, vh, W, H, 180 / Math.min(W, H)), before, after);
+  const smp = sampler(video, vw, vh, W, H, 180 / Math.min(W, H));
+  const ok = tracker.update(cam, smp, before, after);
+  compare(now, cam, smp, ok);
+  if (mode !== 'solve' || moves[step] !== m) return;
   const pr = projector(ok ? tracker.pose : guidePose(cam), cam);
   if (tracker.turned && ok) {
     drawFrame(g, framePoints(pr));
@@ -346,7 +373,7 @@ function solveFrame(now) {
     if (!ok) drawFrame(g, framePoints(pr), { dash: true, alpha: .9 });
     drawTurn(g, pr, m, t);
     if (turnedShown && ok) { turnedShown = false; panel.querySelector('[data-act=next]')?.classList.remove('go'); }
-    setStatus(ok ? 'Würfel erkannt' : 'Halte den Würfel wie im kleinen Bild in den Rahmen', false);
+    setStatus(adapted && now - adapted < 6000 ? 'Würfel war anders gedreht. Weg neu berechnet.' : ok ? 'Würfel erkannt' : look.lost >= 4 ? 'Diese Stellung passt nicht zum Scan. Bitte neu scannen.' : 'Halte den Würfel wie im kleinen Bild in den Rahmen', false);
   }
   drawMini(tracker.turned ? after : before);
 }

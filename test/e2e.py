@@ -40,18 +40,22 @@ with sync_playwright() as p:
     act('faces'); act('nextside'); pg.mouse.click(box['width'] * .33, box['height'] * .33); pg.click(f'[data-c="{on}"]'); act('overview')
     assert pg.is_enabled('[data-act=solve]')
     pg.evaluate('fake.flip=false'); act('solve'); pg.wait_for_timeout(1800); shot('7-hinweis')
-    n = pg.locator('.steps li').count()
-    for i in range(n):
+    n = 0; ADAPT = "document.querySelector('#status').textContent.includes('neu berechnet')"
+    turn = lambda name: pg.evaluate('n=>{fake.st=fake.C.applyMove(fake.st,fake.C.MOVES.find(m=>m.name===n))}', name)
+    while pg.locator('.steps li.now').count():
         name = pg.inner_text('.steps li.now')
-        assert pg.inner_text('#status') == 'Würfel erkannt', (i, pg.inner_text('#status'))
-        pg.evaluate('n=>{fake.st=fake.C.applyMove(fake.st,fake.C.MOVES.find(m=>m.name===n))}', name)
-        try: pg.wait_for_function("document.querySelector('#status').textContent==='Zug erkannt'", timeout=5000); print(name, 'erkannt')
-        except Exception: print(name, 'NICHT erkannt')
-        if i == 1: shot('8-erkannt')
-        act('next'); pg.wait_for_timeout(700)
-        if i == 1:
+        if n == 1: # absichtlich falsch herum gedreht
+            turn(name[0] + {'': "'", "'": '', '2': ''}[name[1:]]); pg.wait_for_function(ADAPT, timeout=12000); print('falsche Drehung bemerkt'); shot('8b-neu'); name = pg.inner_text('.steps li.now')
+        if n == 3: # Würfel anders in die Hand genommen
+            pg.evaluate('()=>{const s=fake.C.candidates([fake.st],0).filter(c=>c.cost===1)[13].st;fake.st=s}'); pg.wait_for_function(ADAPT, timeout=15000); print('Umgreifen bemerkt'); name = pg.inner_text('.steps li.now')
+        turn(name)
+        pg.wait_for_function("document.querySelector('#status').textContent==='Zug erkannt'", timeout=9000); print(name, 'erkannt')
+        if n == 0: shot('8-erkannt')
+        act('next'); n += 1; pg.wait_for_timeout(700)
+        if n == 2:
             act('toggle'); pg.wait_for_timeout(700); shot('9-modell'); act('toggle'); pg.wait_for_timeout(1200)
             pg.evaluate('fake.blank=true'); pg.wait_for_timeout(1500); shot('10-verloren'); pg.evaluate('fake.blank=false'); pg.wait_for_timeout(1500)
+        assert n < 30
     shot('11-fertig'); assert pg.evaluate('fake.C.isSolved(fake.st)'); assert pg.inner_text('h2').startswith('Gelöst')
     act('scan'); pg.wait_for_timeout(300); act('home'); act('manual'); pg.wait_for_timeout(200); shot('12-hand')
     lab = [3, 1, 3, 0, 1, 1, 0, 1, 2, 2, 2, 2]

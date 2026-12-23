@@ -1,9 +1,9 @@
 // Pose des Würfels im Bild: Projektion, Einpassen beim Scan, Verfolgen beim Lösen.
 import { STICKERS, FACES, stickerAt, feature, fdist } from './cube.js';
 
-const mul = (A, B) => A.map(r => [0, 1, 2].map(j => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+export const mul = (A, B) => A.map(r => [0, 1, 2].map(j => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
 const app = (A, v) => A.map(r => r[0] * v[0] + r[1] * v[1] + r[2] * v[2]);
-const tr = A => [0, 1, 2].map(i => [A[0][i], A[1][i], A[2][i]]);
+export const tr = A => [0, 1, 2].map(i => [A[0][i], A[1][i], A[2][i]]);
 export function rot(v) {
   const t = Math.hypot(...v); if (t < 1e-9) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const [x, y, z] = v.map(q => q / t), c = Math.cos(t), s = Math.sin(t), k = 1 - c;
@@ -24,8 +24,9 @@ export const LAYOUTS = [0, 1, 2].map(k => {
 
 // Kamera: {w, h, f} in Bühnenpixeln. Pose p: [x, y, ln Größe, Drehvektor].
 export const guidePose = cam => [cam.w / 2, cam.h / 2, Math.log(Math.min(cam.w, cam.h * 0.92) * 0.235), 0, 0, 0];
-export function projector(p, cam) {
-  const R = mul(rot([p[3], p[4], p[5]]), R0), s = Math.exp(p[2]), Z = cam.f / s;
+export const projector = (p, cam) => projectR(p, mul(rot([p[3], p[4], p[5]]), R0), cam);
+export function projectR(p, R, cam) {
+  const s = Math.exp(p[2]), Z = cam.f / s;
   const tx = (p[0] - cam.w / 2) / s, ty = (cam.h / 2 - p[1]) / s;
   const pr = v => {
     const q = app(R, v), d = Z - q[2];
@@ -36,8 +37,8 @@ export function projector(p, cam) {
   pr.R = R;
   return pr;
 }
-const add = (a, b, t = 1) => a.map((v, i) => v + b[i] * t);
-const other = n => n[1] ? [[1, 0, 0], [0, 0, 1]] : n[0] ? [[0, 1, 0], [0, 0, 1]] : [[1, 0, 0], [0, 1, 0]];
+export const add = (a, b, t = 1) => a.map((v, i) => v + b[i] * t);
+export const other = n => n[1] ? [[1, 0, 0], [0, 0, 1]] : n[0] ? [[0, 1, 0], [0, 0, 1]] : [[1, 0, 0], [0, 1, 0]];
 export const center = s => add(s.p.map(v => v / 2), s.n, 0.5);
 export function stickerQuad(s, inset = 0.07) {
   const [a, b] = other(s.n), c = center(s), h = 0.5 - inset;
@@ -48,7 +49,7 @@ export function stickerQuad(s, inset = 0.07) {
 export const CORNER7 = [[1, 1, 1], [-1, 1, 1], [1, 1, -1], [1, -1, 1], [-1, 1, -1], [1, -1, -1], [-1, -1, 1]];
 const at7 = v => CORNER7.findIndex(c => c.join() === v.join());
 
-function homography(q) { // Einheitsquadrat -> Viereck
+export function homography(q) { // Einheitsquadrat -> Viereck
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
   const dx1 = x1 - x2, dx2 = x3 - x2, dy1 = y1 - y2, dy2 = y3 - y2, sx = x0 - x1 + x2 - x3, sy = y0 - y1 + y2 - y3;
   const d = dx1 * dy2 - dx2 * dy1, g = (sx * dy2 - dx2 * sy) / d, h = (dx1 * sy - sx * dy1) / d;
@@ -74,10 +75,11 @@ export class Sampler {
     const X = Math.min(w - 1, Math.max(0, Math.round(x * this.k - .5))), Y = Math.min(h - 1, Math.max(0, Math.round(y * this.k - .5)));
     const o = (Y * w + X) * 4; return [d[o], d[o + 1], d[o + 2]];
   }
+  feat(c) { return feature(c[0], c[1], c[2]); }
   at(q) { const c = this.rgb(q[0], q[1]); return feature(c[0], c[1], c[2]); }
 }
-const GRID7 = []; for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) GRID7.push([i * .085, j * .085]);
-const median = a => a.sort((x, y) => x - y)[a.length >> 1];
+export const GRID7 = []; for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) GRID7.push([i * .085, j * .085]);
+export const median = a => a.sort((x, y) => x - y)[a.length >> 1];
 // Median gegen Glanzlichter und Logos.
 export const readColors = (smp, pts7) => stickerPoints(pts7, GRID7).map(ps => {
   const c = ps.map(p => smp.rgb(...p)); return [0, 1, 2].map(k => median(c.map(v => v[k])));
@@ -146,13 +148,29 @@ function refine(p, cost, n, size, s0, s1, dim = 6) {
   return { p: best, c: bc };
 }
 
-export function fitScan(cam, smp) {
+export function fitScan(cam, smp, quick = false) {
   const g = guidePose(cam), size = Math.exp(g[2]), cost = p => scanCost(p, cam, smp, g);
   const starts = [];
   for (const dx of [-.35, 0, .35]) for (const dy of [-.35, 0, .35]) for (const ds of [-.25, -.1, .06])
-    starts.push(refine([g[0] + dx * size, g[1] + dy * size, g[2] + ds, 0, 0, 0], cost, 90, size, .3, .08));
+    starts.push(refine([g[0] + dx * size, g[1] + dy * size, g[2] + ds, 0, 0, 0], cost, quick ? 40 : 90, size, .3, .08));
   starts.sort((a, b) => a.c - b.c);
+  if (quick) return starts.slice(0, 4).map(s => refine(s.p, cost, 260, size, .2, .01)).sort((a, b) => a.c - b.c)[0];
   return starts.slice(0, 10).map(s => refine(s.p, cost, 500, size, .22, .02)).sort((a, b) => a.c - b.c).slice(0, 3).map(s => refine(s.p, cost, 400, size, .08, .005)).sort((a, b) => a.c - b.c)[0];
+}
+
+// Gemessene 12 Felder gegen mögliche Stellungen halten.
+// {hit}: eindeutig erkannt, {clear: true} ohne hit: Würfel gut zu sehen, passt aber zu keiner.
+export function locate(rgbs, refs, cands) {
+  const f = rgbs.map(c => feature(...c));
+  const D = f.map(q => refs.map(ref => Math.min(fdist(q, ref), 60) / 60));
+  const clear = D.every(d => Math.min(...d) < .45);
+  let best = null, bc = 9;
+  const costs = cands.map(c => { let s = 0; for (let i = 0; i < 12; i++) s += D[i][c.st[i]]; return s / 12; });
+  costs.forEach((c, i) => { const v = c + cands[i].cost * .004; if (v < bc) { bc = v; best = i; } });
+  if (costs[best] > .25) return { clear };
+  const see = cands[best].st.slice(0, 12).join();
+  const rival = costs.some((c, i) => c < costs[best] + .06 && cands[i].st.slice(0, 12).join() !== see);
+  return { clear, hit: rival ? null : cands[best].st, cost: costs[best] };
 }
 
 export class Tracker {
