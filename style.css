@@ -12,7 +12,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground
 .turn { display: flex; gap: 14px; align-items: center; }
 .chip { flex: none; width: 60px; height: 60px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--ink); border-radius: 5px; outline: 4px solid var(--signal); outline-offset: 1px; margin: 5px; }
 .chip i { border-radius: 2px; }
-#status { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 12px; max-width: calc(100% - 150px); padding: 7px 12px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 15px; font-weight: 500; line-height: 1.3; }
+#status { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 12px; max-width: calc(100% - 245px); padding: 7px 12px; border-radius: 6px; background: var(--ink); color: #fff; font-size: 15px; font-weight: 500; line-height: 1.3; }
 #status.ok { background: var(--ok); }
 #tools { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; }
 #tools button { min-height: 44px; padding: 0 14px; background: var(--paper); font-size: 15px; }

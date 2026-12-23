@@ -1,5 +1,5 @@
 import { STICKERS, MOVES, SOLVED, COLORS, applyMove, isSolved, solve, parseState, classify, feature } from './cube.js';
-import { stickerPoints, projectR, homography, guidePose, projector, fitScan, CORNER7, Sampler, readColors, LAYOUTS, R0, stickerQuad } from './vision.js';
+import { rot, mul, stickerPoints, projectR, homography, guidePose, projector, fitScan, CORNER7, Sampler, readColors, LAYOUTS, R0, stickerQuad } from './vision.js';
 import { log, report, sideRows, sides, VIEW, VERSION } from './debug.js';
 import { LiveScan, SolveView, FACE, facing } from './scan.js';
 import { findCube, relabel, nearestSym } from './pose.js';
@@ -172,7 +172,7 @@ function plan(from) {
   states = [from]; for (const m of moves) states.push(applyMove(states.at(-1), m));
   step = 0; return true;
 }
-let adapted = 0, unknown = 0, sureAt = -1e9, hiddenSince = 0, scanned = null, before_ = '';
+let adapted = 0, unknown = 0, sureAt = -1e9, poseAt = -1e9, hiddenSince = 0, scanned = null, before_ = '';
 // Der echte Würfel zeigt eine andere Stellung als gedacht: von dort neu lösen.
 function adopt(now, st, why) {
   log.add(`${why}: ${sides(st)}`);
@@ -192,17 +192,19 @@ function finish() {
   log.add('Ende, erwartet gelöst: ' + sides(states.at(-1))); stopCamera(); keepAwake(false); go('done'); }
 async function startSolve() {
   if (!plan(state)) return;
-  adapted = 0; sureAt = -1e9; seenNow = null; log.add('Lösung ab ' + sides(state)); log.add('Plan: ' + moves.map(m => m.name).join(' '));
+  adapted = 0; sureAt = -1e9; poseAt = performance.now(); seenNow = null; log.add('Lösung ab ' + sides(state)); log.add('Plan: ' + moves.map(m => m.name).join(' '));
   total = moves.length; if (!moves.length) return go('done');
   tracker = new SolveView(refs); tracker.expect(states, 0); turnedShown = false; t0 = performance.now();
   live = await startCamera(); keepAwake(true); go('solve');
 }
 function next() {
-  log.add(`Weiter nach Zug ${step + 1} ${moves[step].name}${turnedShown ? ' (Zug erkannt)' : live ? ' (Zug NICHT erkannt)' : ' (3D-Modell)'}`);
+  log.add(`Weiter nach Zug ${step + 1} ${moves[step].name}${turnedShown ? ' (Zug erkannt)' : live ? ' (Zug NICHT erkannt)' : ' (ohne Kamera)'}`);
   step++; adapted = 0; turnedShown = false; tracker.expect(states, Math.min(step, moves.length - 1)); t0 = performance.now();
   if (step >= moves.length) finish(); else render();
 }
-const SIDE = { U: 'Obere Seite', F: 'Linke Seite', R: 'Rechte Seite' };
+const SIDE = { U: 'Obere Seite', F: 'Vordere Seite', R: 'Rechte Seite' };
+// Feste Haltung ohne Kamera: F vorne, U oben, R rechts. Bleibt über alle Züge gleich.
+const HOLD = mul(R0, rot([0, .42, 0]));
 const HOW = { 1: 'eine Vierteldrehung im Uhrzeigersinn', 2: 'eine halbe Drehung', 3: 'eine Vierteldrehung gegen den Uhrzeigersinn' };
 
 // ---- Oberfläche --------------------------------------------------------------
@@ -247,7 +249,7 @@ function render() {
       <div class="turn"><div class="chip" role="img" aria-label="Seite mit ${chip(m).map(c => COLORS[c].name).join(', ')}">${chip(m).map(c => `<i style="background:${COLORS[c].hex}"></i>`).join('')}</div><h2>Diese Seite: ${HOW[m.turns]}</h2></div>
       <div class="links"><p>Zug ${step + 1} von ${moves.length}, <span id="turnside">${SIDE[m.face]}</span></p>${button('scan', 'Passt nicht', 'text')}</div>
       <div class="row">${button('back', 'Zurück', '', step ? '' : 'disabled')}${button('next', step + 1 < moves.length ? 'Nächster Hinweis' : 'Fertig', 'main')}</div>`;
-    tools.innerHTML = button('debug', 'Debug') + button('toggle', live ? '3D-Modell' : 'Kamera');
+    tools.innerHTML = button('debug', 'Debug') + button('toggle', live ? 'Ohne Kamera' : 'Mit Kamera');
     mini.hidden = $('#minicap').hidden = !live; mini.className = 'big';
   }
   if (mode === 'done') tools.innerHTML = button('debug', 'Debug');
@@ -282,9 +284,9 @@ const ACT = {
   solve: startSolve, next,
   debug: openDebug,
   back() { log.add('Zurück'); step--; turnedShown = false; tracker.expect(states, step); t0 = performance.now(); render(); },
-  async undo() { step = moves.length - 1; turnedShown = false; tracker = new SolveView(refs); tracker.expect(states, step); live = await startCamera(); keepAwake(true); t0 = performance.now(); go('solve'); },
+  async undo() { step = moves.length - 1; turnedShown = false; tracker = new SolveView(refs); tracker.expect(states, step); live = await startCamera(); keepAwake(true); poseAt = t0 = performance.now(); go('solve'); },
   async toggle(b) {
-    if (live) { live = false; stopCamera(); } else { live = await startCamera(); if (!live) { render(); setStatus('Keine Kamera freigegeben'); return; } tracker.bad = 99; tracker.pose = null; }
+    if (live) { live = false; stopCamera(); } else { live = await startCamera(); if (!live) { render(); setStatus('Keine Kamera freigegeben'); return; } tracker.bad = 99; tracker.pose = null; seenNow = null; poseAt = performance.now(); }
     render();
   },
 };
@@ -339,7 +341,7 @@ function drawMini(st, rv, turn = null, R = null) {
   const z = mini.clientWidth || 104, s = Math.round(z * dpr); if (mini.width !== s) { mini.width = mini.height = s; }
   const m = mini.getContext('2d'); m.setTransform(dpr, 0, 0, dpr, 0, 0); m.clearRect(0, 0, z, z);
   const p = [z / 2, z * (turn ? .45 : .5), Math.log(z * (turn ? .225 : .26))], cam = { w: z, h: z, f: z * 2.5 };
-  drawCube(m, R ? projectR(p, R, cam) : projector([...p, ...(rv ?? [0, 0, 0])], cam), st, turn);
+  drawCube(m, R ? projectR(p, R, cam) : rv ? projector([...p, ...rv], cam) : projectR(p, HOLD, cam), st, turn);
 }
 // Kippen um die waagerechte Bildachse, oben nach hinten
 const tilt = a => [-a, 0, 0];
@@ -421,15 +423,10 @@ function liveFrame() {
 function solveFrame(now) {
   const m = moves[step], before = states[step], after = states[step + 1];
   const t = calm ? 1 : ((now - t0) / 1900) % 1;
-  if (!live) {
-    const pr = projector(cubePose(.27), fullCam());
-    const a = calm ? 0 : ease(Math.max(0, Math.min(1, (t - .15) * 1.7)));
-    drawCube(g, pr, before, { face: m.face, angle: spin(m) * a });
-    if (calm || t < .15 || a < .02) drawTurn(g, pr, m, 1); else drawTurn(g, pr, m, t, true);
-    return;
-  }
+  if (!live || now - poseAt > 3500) still(now, m, before);
+  if (!live) return;
   const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
-  const c = cover(vw, vh); g.drawImage(video, c.x, c.y, c.w, c.h);
+  const c = cover(vw, vh); const away = now - poseAt > 3500; if (!away) g.drawImage(video, c.x, c.y, c.w, c.h);
   const cam = { w: W, h: H, f: c.f };
   if (video.currentTime !== lastFrame) {
     lastFrame = video.currentTime;
@@ -438,6 +435,7 @@ function solveFrame(now) {
     if (n >= 3 || !kind) { if (tag !== before_ && (kind || now - sureAt > 1500)) { before_ = tag; log.add(`Kamera sieht: ${tag} (Zug ${step + 1} ${m.name})`); } }
     unknown = pose && !kind ? unknown + 1 : 0;
     if (kind) sureAt = now;
+    if (kind || (pose && now - poseAt < 3500)) poseAt = now;
     if (kind === 'after' && n >= 3 && !turnedShown) { turnedShown = true; navigator.vibrate?.(40); panel.querySelector('[data-act=next]')?.classList.add('go'); }
     if (kind === 'before' && n >= 3 && turnedShown) { turnedShown = false; panel.querySelector('[data-act=next]')?.classList.remove('go'); }
     if ((kind === 'path' || kind === 'wrong') && n >= 8) { adapted = now; navigator.vibrate?.([30, 60, 30]); return adopt(now, st, 'Andere Stellung'); }
@@ -445,10 +443,11 @@ function solveFrame(now) {
     if (kind === 'before' && n >= 3) {
       const see = facing(projectR(pose.p, pose.R, cam), FACE[FACES_ORDER.indexOf(m.face)].n);
       if (see > .13 || nearestSym(pose.R, R0)[0] === 0) hiddenSince = 0; else if (!hiddenSince) hiddenSince = now;
-      if (hiddenSince && (now - hiddenSince > 500 || (step === 0 && !turnedShown))) return adopt(now, tracker.turnTo(R0, st), 'Neuer Blickwinkel');
-      const e = $('#turnside'), w = sideWord(m.face, pose.R); if (e && n % 10 === 3 && e.textContent !== w) e.textContent = w;
+      if (hiddenSince && ((now - hiddenSince > 1200 && n >= 15) || (step === 0 && !turnedShown))) return adopt(now, tracker.turnTo(R0, st), 'Neuer Blickwinkel');
+      if (n % 10 === 3) sayside(sideWord(m.face, pose.R));
     }
   }
+  if (away && now - poseAt > 3500) return;
   // Pfeil nur zeigen, wenn die Stellung wirklich bestätigt ist
   const pose = seenNow?.pose, pr = pose ? projectR(pose.p, pose.R, cam) : null;
   const sure = pose && now - sureAt < 1200 && facing(pr, FACE[FACES_ORDER.indexOf(m.face)].n) > .1;
@@ -459,10 +458,21 @@ function solveFrame(now) {
   }
   // Vorschau in der Haltung, in der man den Würfel gerade hält: Drehung abspielen, Ergebnis kurz stehen lassen
   const u = ((now - t0) / 3200) % 1, a = turnedShown ? 1 : calm ? 0 : ease(Math.max(0, Math.min(1, (u - .18) * 2.6)));
+  mini.hidden = $('#minicap').hidden = false;
   drawMini(before, null, { face: m.face, angle: spin(m) * a }, sure || turnedShown ? pose?.R : null);
   const cap = $('#minicap'); if (cap) { const w = a < .02 ? 'vorher' : a > .98 ? 'nachher' : 'drehen'; if (cap.textContent !== w) cap.textContent = w; }
 }
 let seenNow = null;
+function sayside(w) { const e = $('#turnside'); if (e && e.textContent !== w) e.textContent = w; }
+// Ohne Kamera oder wenn das Handy weggelegt wurde: großer Würfel in fester Haltung
+function still(now, m, before) {
+  mini.hidden = $('#minicap').hidden = true;
+  const pr = projectR(cubePose(.26), HOLD, fullCam()), u = ((now - t0) / 3600) % 1, a = calm ? 0 : ease(Math.max(0, Math.min(1, (u - .3) * 2.6)));
+  drawCube(g, pr, before, { face: m.face, angle: spin(m) * a });
+  if (a < .02) drawTurn(g, pr, m, calm ? 1 : u * 3.4);
+  g.fillStyle = '#17181b'; g.textAlign = 'center'; g.font = '600 18px Rubik, system-ui, sans-serif'; g.fillText(a < .02 ? 'So halten' : a > .98 ? 'So sieht es danach aus' : '', W / 2, H - 16);
+  sayside(SIDE[m.face]); setStatus('Haltung beibehalten', false);
+}
 
 // ---- Debug ---------------------------------------------------------------------
 function modelLab() { return pics ? lab : state; }

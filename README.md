@@ -10,6 +10,8 @@ PWA, die einen 2×2-Zauberwürfel mit der Handykamera löst: zwei Fotos, dann Zu
 
 Der Scan braucht einen dunklen Rand um die Felder. Für Würfel ohne diesen Rand gibt es den Weg über zwei Fotos.
 
+Mit Kamera darf man den Würfel beliebig halten, der Plan folgt dem Blickwinkel. Ohne Kamera (oder wenn das Handy weggelegt wird) gilt eine feste Haltung über alle Züge: vorne, oben und rechts wie im gezeigten Modell.
+
 Ohne Kamera gehen auch vorhandene Fotos, Farbeingabe von Hand und ein 3D-Modell statt Kamerabild. Alles läuft auf dem Gerät, es werden keine Bilder übertragen.
 
 ## Veröffentlichen

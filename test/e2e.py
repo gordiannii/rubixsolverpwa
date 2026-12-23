@@ -71,6 +71,10 @@ with sync_playwright() as p:
         if n == 2:
             act('toggle'); pg.wait_for_timeout(700); shot('9-modell'); act('toggle'); pg.wait_for_timeout(1200)
             pg.evaluate('fake.blank=true'); pg.wait_for_timeout(1500); shot('10-verloren'); pg.evaluate('fake.blank=false'); pg.wait_for_timeout(1500)
+        if n == 4: # Handy weggelegt: feste Haltung, Plan bleibt
+            plan = pg.inner_text('.steps'); pg.evaluate('fake.blank=true'); pg.wait_for_timeout(4500); shot('15-weggelegt')
+            assert pg.inner_text('#status') == 'Haltung beibehalten', pg.inner_text('#status'); assert plan == pg.inner_text('.steps')
+            pg.evaluate('fake.blank=false'); pg.wait_for_timeout(1500); print('Handy weggelegt und zurück')
         assert n < 30
     act('debug'); print(pg.inner_text('#debug pre')); pg.click('#dbgclose'); shot('11-fertig'); assert pg.evaluate('fake.C.isSolved(fake.st)'); assert pg.inner_text('h2').startswith('Gelöst')
     act('scan'); pg.wait_for_timeout(300); act('home'); act('manual'); pg.wait_for_timeout(200); shot('12-hand')
