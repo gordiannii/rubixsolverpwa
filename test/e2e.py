@@ -49,7 +49,7 @@ with sync_playwright() as p:
     assert not pg.is_enabled('[data-act=solve]')
     act('faces'); act('nextside'); pg.mouse.click(box['width'] * .33, box['height'] * .33); pg.click(f'[data-c="{on}"]'); act('overview')
     assert pg.is_enabled('[data-act=solve]')
-    pg.evaluate('fake.flip=false'); act('solve'); pg.wait_for_timeout(1800); shot('7-hinweis')
+    pg.evaluate('fake.flip=false'); act('solve'); pg.wait_for_timeout(1800); shot('7-hinweis'); pg.wait_for_timeout(1300); shot('7b-hinweis')
     n = 0; ADAPT = "document.querySelector('#status').textContent.includes('neu berechnet')"
     turn = lambda name: pg.evaluate('n=>{fake.st=fake.C.applyMove(fake.st,fake.C.MOVES.find(m=>m.name===n))}', name)
     # Wie ein Mensch: die Seite drehen, auf der der Pfeil im Bild liegt

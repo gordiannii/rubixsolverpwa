@@ -19,7 +19,7 @@ Kein Build nötig, der Ordner ist die App. Die Kamera braucht HTTPS.
 - **GitHub Pages:** Settings → Pages → Deploy from a branch → `main`, `/ (root)`
 - **Eigener Server:** Ordner in das Webverzeichnis kopieren
 
-Nach Änderungen in `sw.js` die Nummer in `CACHE` erhöhen, sonst bleibt die alte Version installiert.
+Nach Änderungen die Nummer in `CACHE` (`sw.js`) und `VERSION` (`js/debug.js`) erhöhen. Offene Apps laden sich dann selbst neu.
 
 ## Aufbau
 

@@ -1,6 +1,6 @@
 import { STICKERS, MOVES, SOLVED, COLORS, applyMove, isSolved, solve, parseState, classify, feature } from './cube.js';
 import { stickerPoints, projectR, homography, guidePose, projector, fitScan, CORNER7, Sampler, readColors, LAYOUTS, R0, stickerQuad } from './vision.js';
-import { log, report, sideRows, sides } from './debug.js';
+import { log, report, sideRows, sides, VIEW, VERSION } from './debug.js';
 import { LiveScan, SolveView, FACE, facing } from './scan.js';
 import { findCube, relabel, nearestSym } from './pose.js';
 import { drawCube, drawFrame, framePoints, drawSamples, drawHandles, drawTurn } from './draw.js';
@@ -184,8 +184,9 @@ function adopt(now, st, why) {
 // Seitenname nach dem, was man gerade im Bild sieht
 function sideWord(face, R) {
   const n = FACE[FACES_ORDER.indexOf(face)].n, [x, y, z] = R.map(q => q[0] * n[0] + q[1] * n[1] + q[2] * n[2]);
-  return z > .85 ? 'Vordere Seite' : Math.abs(y) > Math.abs(x) ? (y > 0 ? 'Obere Seite' : 'Untere Seite') : x > 0 ? 'Rechte Seite' : 'Linke Seite';
+  return z > .74 ? 'Vordere Seite' : Math.abs(y) > Math.abs(x) ? (y > 0 ? 'Obere Seite' : 'Untere Seite') : x > 0 ? 'Rechte Seite' : 'Linke Seite';
 }
+const chip = m => VIEW[FACES_ORDER.indexOf(m.face)].map(k => states[step][k]);
 const FACES_ORDER = ['U', 'F', 'R', 'D', 'B', 'L'];
 function finish() {
   log.add('Ende, erwartet gelöst: ' + sides(states.at(-1))); stopCamera(); keepAwake(false); go('done'); }
@@ -208,10 +209,10 @@ const HOW = { 1: 'eine Vierteldrehung im Uhrzeigersinn', 2: 'eine halbe Drehung'
 function go(m) { mode = m; if (m !== 'adjust') frozen = null; if (m !== 'nocam') note = ''; render(); }
 const button = (act, label, cls = '', extra = '') => `<button data-act="${act}" class="${cls}" ${extra}>${label}</button>`;
 function render() {
-  tools.innerHTML = ''; mini.hidden = true; status.hidden = true;
+  tools.innerHTML = ''; mini.hidden = true; $('#minicap').hidden = true; status.hidden = true;
   let h = '';
   if (mode === 'home') h = `<h1>Zwei mal Zwei</h1><p>Drehe deinen 2×2-Würfel vor der Kamera, bis alle Seiten erfasst sind. Danach zeigt sie dir Zug für Zug, was du drehen musst.</p>
-    <div class="row">${button('scan', 'Würfel scannen', 'main')}</div><div class="links">${button('manual', 'Farben selbst eingeben', 'text')}</div>`;
+    <div class="row">${button('scan', 'Würfel scannen', 'main')}</div><div class="links">${button('manual', 'Farben selbst eingeben', 'text')}<p>Version ${VERSION}</p></div>`;
   if (mode === 'live') h = `<h2 id="livehead"></h2><p id="livetext"></p>
     <div class="row">${button('home', 'Zurück')}${button('photos', 'Zwei Fotos stattdessen')}</div>`;
   if (mode === 'nocam') h = `<h2>${shot ? 'Zweites' : 'Erstes'} Foto aufnehmen</h2><p class="${note ? 'warn' : ''}">${note || (shot ? 'Kippe den Würfel halb nach hinten, bis die gegenüberliegende Ecke zu dir zeigt. ' : 'Halte eine Ecke zur Kamera, sodass drei Seiten zu sehen sind. ') + 'Hier ist keine Kamera freigegeben, ein Foto geht genauso.'}</p>
@@ -220,7 +221,7 @@ function render() {
     h = shot ? `<h2>Jetzt die andere Ecke</h2><p>Kippe den Würfel eine halbe Drehung nach hinten. Links bleibt links. Dabei nichts verdrehen.</p>`
       : `<h2>Eine Ecke zur Kamera</h2><p>Bringe den Würfel in den Rahmen, sodass drei Seiten zu sehen sind. Merke dir, welche Seite oben liegt.</p>`;
     h += `<div class="row">${button('home', 'Zurück')}${button('snap', `Foto ${shot + 1} aufnehmen`, 'main')}</div><div class="links">${button('file', 'Vorhandenes Foto wählen', 'text')}</div>`;
-    mini.hidden = !shot;
+    mini.hidden = !shot; mini.className = '';
   }
   if (mode === 'adjust') h = `<h2>Liegt der Rahmen genau?</h2><p>Die Kreise zeigen die erkannten Farben. Ziehe die Eckpunkte zurecht, wenn der Rahmen nicht passt.</p>
     <div class="row">${button('retake', 'Neues Foto')}${button('accept', 'Rahmen passt', 'main')}</div>`;
@@ -243,11 +244,11 @@ function render() {
   if (mode === 'solve') {
     const m = moves[step];
     h = `<ol class="steps" aria-label="Zug ${step + 1} von ${moves.length}">${moves.map((q, i) => `<li class="${i < step ? 'done' : i === step ? 'now' : ''}">${i <= step ? q.name : ''}</li>`).join('')}</ol>
-      <h2><span id="turnside">${SIDE[m.face]}</span>: ${HOW[m.turns]}</h2>
-      <div class="links"><p>Zug ${step + 1} von ${moves.length}</p>${button('scan', 'Mein Würfel sieht anders aus', 'text')}</div>
+      <div class="turn"><div class="chip" role="img" aria-label="Seite mit ${chip(m).map(c => COLORS[c].name).join(', ')}">${chip(m).map(c => `<i style="background:${COLORS[c].hex}"></i>`).join('')}</div><h2>Diese Seite: ${HOW[m.turns]}</h2></div>
+      <div class="links"><p>Zug ${step + 1} von ${moves.length}, <span id="turnside">${SIDE[m.face]}</span></p>${button('scan', 'Passt nicht', 'text')}</div>
       <div class="row">${button('back', 'Zurück', '', step ? '' : 'disabled')}${button('next', step + 1 < moves.length ? 'Nächster Hinweis' : 'Fertig', 'main')}</div>`;
     tools.innerHTML = button('debug', 'Debug') + button('toggle', live ? '3D-Modell' : 'Kamera');
-    mini.hidden = !live;
+    mini.hidden = $('#minicap').hidden = !live; mini.className = 'big';
   }
   if (mode === 'done') tools.innerHTML = button('debug', 'Debug');
   if (mode === 'done') h = `<h2>${total ? 'Gelöst!' : 'Dein Würfel ist schon gelöst'}</h2><p>${total ? 'Sieht dein Würfel anders aus, ging unterwegs etwas daneben. Scanne ihn neu, die App löst ihn von dort weiter.' : 'Verdrehe ihn und scanne ihn noch einmal.'}</p>
@@ -334,10 +335,11 @@ const spin = m => [90, 180, -90][m.turns - 1];
 const fullCam = () => ({ w: W, h: H, f: Math.max(W, H) * 1.6 });
 const cubePose = (k = .26, rv = [0, 0, 0]) => [W / 2, H / 2, Math.log(Math.min(W, H) * k), ...rv];
 
-function drawMini(st, rv = [0, 0, 0]) {
-  const s = 104 * dpr; if (mini.width !== s) { mini.width = mini.height = s; }
-  const m = mini.getContext('2d'); m.setTransform(dpr, 0, 0, dpr, 0, 0); m.clearRect(0, 0, 104, 104);
-  drawCube(m, projector([52, 52, Math.log(27), ...rv], { w: 104, h: 104, f: 260 }), st);
+function drawMini(st, rv, turn = null, R = null) {
+  const z = mini.clientWidth || 104, s = Math.round(z * dpr); if (mini.width !== s) { mini.width = mini.height = s; }
+  const m = mini.getContext('2d'); m.setTransform(dpr, 0, 0, dpr, 0, 0); m.clearRect(0, 0, z, z);
+  const p = [z / 2, z * (turn ? .45 : .5), Math.log(z * (turn ? .225 : .26))], cam = { w: z, h: z, f: z * 2.5 };
+  drawCube(m, R ? projectR(p, R, cam) : projector([...p, ...(rv ?? [0, 0, 0])], cam), st, turn);
 }
 // Kippen um die waagerechte Bildachse, oben nach hinten
 const tilt = a => [-a, 0, 0];
@@ -455,7 +457,10 @@ function solveFrame(now) {
     if (sure) drawTurn(g, pr, m, t); else drawFrame(g, framePoints(projector(guidePose(cam), cam)), { dash: true, alpha: .9 });
     setStatus(adapted && now - adapted < 6000 ? 'Würfel war anders gedreht. Weg neu berechnet.' : sure ? 'Würfel erkannt' : unknown > 60 || seenNow?.unsure ? 'Prüfe Stellung. Zeige drei Seiten möglichst ohne Glanz.' : 'Zeige drei Seiten des Würfels', false);
   }
-  drawMini(turnedShown ? after : before);
+  // Vorschau in der Haltung, in der man den Würfel gerade hält: Drehung abspielen, Ergebnis kurz stehen lassen
+  const u = ((now - t0) / 3200) % 1, a = turnedShown ? 1 : calm ? 0 : ease(Math.max(0, Math.min(1, (u - .18) * 2.6)));
+  drawMini(before, null, { face: m.face, angle: spin(m) * a }, sure || turnedShown ? pose?.R : null);
+  const cap = $('#minicap'); if (cap) { const w = a < .02 ? 'vorher' : a > .98 ? 'nachher' : 'drehen'; if (cap.textContent !== w) cap.textContent = w; }
 }
 let seenNow = null;
 
