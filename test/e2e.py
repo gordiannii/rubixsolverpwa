@@ -1,0 +1,54 @@
+"""Spielt den ganzen Ablauf im Browser durch, mit einer künstlichen Kamera.
+   python3 test/e2e.py [Ordner für Bildschirmfotos]"""
+import sys, subprocess, time, os
+from playwright.sync_api import sync_playwright
+out = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8123', '-d', root], stderr=subprocess.DEVNULL); time.sleep(1)
+CAM = """async () => {
+  const C = await import('/js/cube.js'), V = await import('/js/vision.js'), D = await import('/js/draw.js');
+  const cv = document.createElement('canvas'); cv.width = 720; cv.height = 960; const g = cv.getContext('2d');
+  let st = C.SOLVED; for (const n of ["R","U2","F'","R2","U","F","R'","U"]) st = C.applyMove(st, C.MOVES.find(m => m.name === n));
+  const fake = window.fake = { st, flip: false, mv: 1, C, blank: false };
+  setInterval(() => {
+    const t = performance.now() / 900, w = fake.mv;
+    const gr = g.createLinearGradient(0, 0, 720, 960); gr.addColorStop(0, '#b9a78c'); gr.addColorStop(1, '#7d6a55'); g.fillStyle = gr; g.fillRect(0, 0, 720, 960);
+    g.fillStyle = '#d8d2c4'; g.fillRect(60, 700, 300, 200);
+    if (fake.blank) return;
+    const s = fake.flip ? C.STICKERS.map((_, v) => v < 12 ? fake.st[V.LAYOUTS[0][12 + v]] : 0) : fake.st;
+    D.drawCube(g, V.projector([360 + 40 * Math.sin(t) * w, 480 + 30 * Math.cos(t * .8) * w, Math.log(170), .12 * Math.sin(t * .7) * w, .15 * Math.cos(t * .5) * w, .1 * Math.sin(t * .3) * w], { w: 720, h: 960, f: 800 }), s);
+  }, 33);
+  navigator.mediaDevices.getUserMedia = async () => cv.captureStream(30);
+}"""
+with sync_playwright() as p:
+    b = p.chromium.launch(); pg = b.new_page(viewport={'width': 390, 'height': 780}, device_scale_factor=2)
+    errs = []; pg.on('pageerror', lambda e: errs.append(str(e))); pg.on('console', lambda m: m.type == 'error' and errs.append(m.text))
+    pg.goto('http://localhost:8123/'); pg.evaluate(CAM); pg.wait_for_timeout(500)
+    shot = lambda n: pg.screenshot(path=f'{out}/{n}.png')
+    act = lambda a: pg.click(f'[data-act={a}]')
+    shot('1-start'); act('scan'); pg.wait_for_timeout(700); shot('2-scan')
+    act('snap'); pg.wait_for_selector('[data-act=accept]'); pg.wait_for_timeout(200); shot('3-rahmen')
+    act('accept'); pg.evaluate('fake.flip=true'); pg.wait_for_timeout(900); shot('4-scan2')
+    act('snap'); pg.wait_for_selector('[data-act=accept]'); pg.wait_for_timeout(200); shot('5-rahmen2')
+    act('accept'); pg.wait_for_timeout(200); shot('6-farben')
+    assert pg.is_enabled('[data-act=solve]'), pg.inner_text('#panel')
+    pg.evaluate('fake.flip=false'); act('solve'); pg.wait_for_timeout(1800); shot('7-hinweis')
+    n = pg.locator('.steps li').count()
+    for i in range(n):
+        name = pg.inner_text('.steps li.now')
+        assert pg.inner_text('#status') == 'Würfel erkannt', (i, pg.inner_text('#status'))
+        pg.evaluate('n=>{fake.st=fake.C.applyMove(fake.st,fake.C.MOVES.find(m=>m.name===n))}', name)
+        try: pg.wait_for_function("document.querySelector('#status').textContent==='Zug erkannt'", timeout=5000); print(name, 'erkannt')
+        except Exception: print(name, 'NICHT erkannt')
+        if i == 1: shot('8-erkannt')
+        act('next'); pg.wait_for_timeout(700)
+        if i == 1:
+            act('toggle'); pg.wait_for_timeout(700); shot('9-modell'); act('toggle'); pg.wait_for_timeout(1200)
+            pg.evaluate('fake.blank=true'); pg.wait_for_timeout(1500); shot('10-verloren'); pg.evaluate('fake.blank=false'); pg.wait_for_timeout(1500)
+    shot('11-fertig'); assert pg.evaluate('fake.C.isSolved(fake.st)'); assert pg.inner_text('h2').startswith('Gelöst')
+    act('scan'); pg.wait_for_timeout(300); act('home'); act('manual'); pg.wait_for_timeout(200); shot('12-hand')
+    pg.set_viewport_size({'width': 780, 'height': 390}); pg.wait_for_timeout(300); shot('13-quer')
+    pg.evaluate('navigator.serviceWorker.ready'); pg.wait_for_timeout(800); srv.kill(); srv.wait()
+    pg.reload(); pg.wait_for_timeout(500); assert pg.inner_text('h1') == 'Zwei mal Zwei'; print('startet offline')
+    print('gelöst,', n, 'Züge; Fehler:', errs); b.close()
+srv.kill()

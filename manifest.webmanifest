@@ -1,0 +1,16 @@
+{
+  "name": "Zwei mal Zwei – Würfel lösen",
+  "short_name": "Zwei mal Zwei",
+  "description": "Löst den 2x2-Zauberwürfel mit der Kamera, Zug für Zug.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e6e8ec",
+  "theme_color": "#e6e8ec",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
