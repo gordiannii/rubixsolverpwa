@@ -9,12 +9,13 @@ CAM = """async () => {
   const C = await import('/js/cube.js'), V = await import('/js/vision.js'), D = await import('/js/draw.js');
   const cv = document.createElement('canvas'); cv.width = 720; cv.height = 960; const g = cv.getContext('2d');
   let st = C.SOLVED; for (const n of ["R","U2","F'","R2","U","F","R'","U"]) st = C.applyMove(st, C.MOVES.find(m => m.name === n));
-  const fake = window.fake = { st, flip: false, mv: 1, C, blank: false };
+  const fake = window.fake = { st, flip: false, mv: 1, C, blank: false, R: null, V };
   setInterval(() => {
     const t = performance.now() / 900, w = fake.mv;
     const gr = g.createLinearGradient(0, 0, 720, 960); gr.addColorStop(0, '#b9a78c'); gr.addColorStop(1, '#7d6a55'); g.fillStyle = gr; g.fillRect(0, 0, 720, 960);
     g.fillStyle = '#d8d2c4'; g.fillRect(60, 700, 300, 200);
     if (fake.blank) return;
+    if (fake.R) { D.drawCube(g, V.projectR([360 + 30 * Math.sin(t), 480 + 20 * Math.cos(t), Math.log(165)], fake.R, { w: 720, h: 960, f: 800 }), fake.st); return; }
     const s = fake.flip ? C.STICKERS.map((_, v) => v < 12 ? fake.st[V.LAYOUTS[1][12 + v]] : 0) : fake.st;
     D.drawCube(g, V.projector([360 + 40 * Math.sin(t) * w, 480 + 30 * Math.cos(t * .8) * w, Math.log(170), .12 * Math.sin(t * .7) * w, .15 * Math.cos(t * .5) * w, .1 * Math.sin(t * .3) * w], { w: 720, h: 960, f: 800 }), s);
   }, 33);
@@ -26,7 +27,16 @@ with sync_playwright() as p:
     pg.goto('http://localhost:8123/'); pg.evaluate(CAM); pg.wait_for_timeout(500)
     shot = lambda n: pg.screenshot(path=f'{out}/{n}.png')
     act = lambda a: pg.click(f'[data-act={a}]')
-    shot('1-start'); act('scan'); pg.wait_for_timeout(700); shot('2-scan')
+    shot('1-start')
+    # Live-Scan: Würfel dreht sich über alle Seiten
+    pg.evaluate("()=>{ fake.R = fake.V.rot([.05,.05,.03]); }"); act('scan'); pg.wait_for_timeout(1500); shot('2a-live')
+    pg.evaluate('''async () => { const V = fake.V, wait = ms => new Promise(r => setTimeout(r, ms));
+      for (const [ax, deg] of [[1,-90],[1,-90],[1,-90],[0,90],[0,-90],[0,-90]]) { for (let i = 0; i < 30; i++) { const d=[0,0,0]; d[ax]=deg/30*Math.PI/180; fake.R = V.mul(V.rot(d), fake.R); await wait(60); if (ax===1 && deg<0 && i===14 && !window.mid) { window.mid = 1; await wait(300); } } await wait(700); if (!document.querySelector('#livehead')) break; } }''')
+    pg.wait_for_selector('[data-act=solve]', timeout=5000); shot('2b-ergebnis')
+    assert pg.evaluate("()=>true") and pg.is_enabled('[data-act=solve]'), pg.inner_text('#panel')
+    act('faces'); pg.wait_for_timeout(300); shot('2c-seite'); act('overview')
+    pg.evaluate('fake.R=null'); act('solve'); pg.wait_for_function("document.querySelector('#status').textContent==='Würfel erkannt'", timeout=9000); print('Live-Scan passt zum Würfel')
+    act('scan'); pg.wait_for_timeout(300); act('photos'); pg.wait_for_timeout(700); shot('2-scan')
     act('snap'); pg.wait_for_selector('[data-act=accept]'); pg.wait_for_timeout(200); shot('3-rahmen')
     act('accept'); pg.evaluate('fake.flip=true'); pg.wait_for_timeout(900); shot('4-scan2')
     act('snap'); pg.wait_for_selector('[data-act=accept]'); pg.wait_for_timeout(200); shot('5-rahmen2')

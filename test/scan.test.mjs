@@ -1,0 +1,45 @@
+// node test/scan.test.mjs – Würfel dreht sich vor künstlicher Kamera: Finger, Licht, Rauschen
+import { STICKERS, FACES, FACE_NAMES, MOVES, SOLVED, COLORS, applyMove, classify } from '../js/cube.js';
+import { projectR, rot, mul, Sampler } from '../js/vision.js';
+import { LiveScan } from '../js/scan.js';
+const rnd = (a, b) => a + Math.random() * (b - a), pick = a => a[Math.floor(Math.random() * a.length)];
+const cam = { w: 390, h: 480, f: 560 }, K = .6, W = Math.round(cam.w * K), H = Math.round(cam.h * K), IDX = new Map(STICKERS.map((s, i) => [s.face + s.p.join(), i]));
+export function render(state, p, R, o) {
+  const pr = projectR(p, R, { ...cam, f: o.f }), eye = pr.eye, Rt = [0, 1, 2].map(i => R.map(r => r[i])), d8 = new Uint8ClampedArray(W * H * 4), s = Math.exp(p[2]);
+  const vis = FACE_NAMES.filter(F => FACES[F].reduce((a, v, i) => a + v * eye[i], 0) > 1).map(F => ({ F, n: FACES[F], ax: FACES[F].findIndex(v => v), L: .45 + .55 * Math.max(0, R.map(r => r.reduce((a, v, i) => a + v * FACES[F][i], 0)).reduce((a, v, i) => a + v * o.light[i], 0)) }));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const X = (x + .5) / K, Y = (y + .5) / K, d = [(X - cam.w / 2) / o.f, (cam.h / 2 - Y) / o.f, -1], q = Rt.map(r => r[0] * d[0] + r[1] * d[1] + r[2] * d[2]);
+    let col = Math.sin(X / o.tex) + Math.cos(Y / o.tex * 1.3) > .3 ? o.bg : o.bg2;
+    for (const v of vis) {
+      const sg = v.n[v.ax], t = (sg - eye[v.ax]) / q[v.ax]; if (t < 0) continue;
+      const h = eye.map((e, i) => e + q[i] * t), a = [0, 1, 2].filter(i => i !== v.ax); if (a.some(i => Math.abs(h[i]) > 1)) continue;
+      const pp = [0, 1, 2].map(i => i === v.ax ? sg : h[i] > 0 ? 1 : -1), e = Math.min(...a.map(i => Math.min(Math.abs(h[i]), 1 - Math.abs(h[i]))));
+      col = e < o.gap ? [26, 26, 29] : COLORS[state[IDX.get(v.F + pp.join())]].rgb.map((c, i) => c * v.L * o.wb[i]); break;
+    }
+    for (const g of o.fingers) { const u = (X - p[0]) / s, w = (Y - p[1]) / s; if (((u - g[0]) / g[2]) ** 2 + ((w - g[1]) / g[3]) ** 2 < 1) col = [205, 155, 130]; }
+    const k = (y * W + x) * 4; for (let j = 0; j < 3; j++) d8[k + j] = col[j] + rnd(-12, 12); d8[k + 3] = 255;
+  }
+  return new Sampler({ width: W, height: H, data: d8 }, K);
+}
+const D = Math.PI / 180, N = +process.argv[2] || 16;
+for (const speed of [2, 4]) {
+  let full = 0, right = 0, frames = 0, ms = 0, nf = 0, lost = 0; const why = [];
+  for (let i = 0; i < N; i++) {
+    let st = SOLVED; for (let k = 0; k < 20; k++) st = applyMove(st, pick(MOVES));
+    const o = { f: rnd(480, 640), gap: rnd(.05, .1), light: (v => v.map(x => x / Math.hypot(...v)))([rnd(-.4, .4), rnd(.2, .8), .8]), wb: [1, rnd(.88, 1), rnd(.75, 1)], tex: rnd(20, 60), bg: [rnd(80, 210), rnd(80, 200), rnd(70, 190)], bg2: [rnd(80, 210), rnd(80, 200), rnd(70, 190)],
+      fingers: [[-1.15, rnd(-.3, .6), .4, .3], [1.15, rnd(-.3, .6), .4, .3], [rnd(-.3, .3), 1.35, .3, .45]] };
+    const scan = new LiveScan(); let R = rot([rnd(-.2, .2), rnd(-.2, .2), rnd(-.15, .15)]), t = 0, n = 0;
+    // Weg: 3x zur Seite, dann oben und unten; an jeder Seite kurz halten
+    const path = [[0, 0, 0], [0, -90, 0], [0, -90, 0], [0, -90, 0], [90, 0, 0], [-90, 0, 0], [-90, 0, 0]]; const size = rnd(.19, .27);
+    for (const seg of path) {
+      const len = Math.max(...seg.map(Math.abs)), ax = seg.map(v => v * D), steps = len ? Math.round(len / speed) : 25;
+      for (let k = 0; k < steps + 14; k++) {
+        if (k < steps && len) R = mul(rot(ax.map(v => v / steps)), R); t++;
+        const w = [Math.sin(t / 17) * .1, Math.cos(t / 23) * .1, Math.sin(t / 31) * .08], p = [cam.w / 2 + 25 * Math.sin(t / 19), cam.h / 2 + 20 * Math.cos(t / 27), Math.log(cam.w * size) + .08 * Math.sin(t / 40)];
+        const smp = render(st, p, mul(rot(w), R), o), a = performance.now(); scan.update(cam, smp); ms += performance.now() - a; nf++; if (!scan.locked) lost++; if (!scan.done) n++;
+      }
+    }
+    if (scan.done) { full++; frames += n; const r = classify(scan.shots.flatMap(s => s.rgb), [[...Array(24).keys()]]); if (r.valid && r.state.every((c, k) => c === st[k])) right++; else why.push(r.valid ? 'falsch' : 'ungültig'); } else why.push(scan.hits.join('/'));
+  }
+  console.log(`${speed}°/Bild: vollständig ${full}/${N}, richtig ${right}/${N}, ohne Halt ${(lost / nf * 100).toFixed(0)} %, ${(ms / nf).toFixed(1)} ms/Bild`, why.join(' '));
+}

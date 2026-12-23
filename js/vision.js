@@ -75,6 +75,29 @@ export class Sampler {
     const X = Math.min(w - 1, Math.max(0, Math.round(x * this.k - .5))), Y = Math.min(h - 1, Math.max(0, Math.round(y * this.k - .5)));
     const o = (Y * w + X) * 4; return [d[o], d[o + 1], d[o + 2]];
   }
+  // Hellster Farbkanal (d0) und Abstand zur nächsten schwarzen Kante in Pufferpixeln (dt).
+  // Der Abstand zieht das Modell auch aus größerer Entfernung an die Kanten.
+  prepare() {
+    const { width: w, height: h, data: d } = this.i, N = w * h, a = this.d0 = new Uint8Array(N), t = new Uint8Array(N), b = new Uint8Array(N), D = this.dt = new Float32Array(N);
+    for (let i = 0, o = 0; i < N; i++, o += 4) a[i] = Math.max(d[o], d[o + 1], d[o + 2]);
+    const r = Math.round(Math.min(w, h) * .045);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { let m = 0; for (let k = Math.max(0, i - r); k <= Math.min(w - 1, i + r); k += 2) { const v = a[j * w + k]; if (v > m) m = v; } t[j * w + i] = m; }
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { let m = 0; for (let k = Math.max(0, j - r); k <= Math.min(h - 1, j + r); k += 2) { const v = t[k * w + i]; if (v > m) m = v; } b[j * w + i] = m; }
+    for (let i = 0; i < N; i++) D[i] = a[i] < 105 && a[i] < b[i] * .48 ? 0 : 99;
+    for (let j = 1; j < h; j++) for (let i = 1; i < w - 1; i++) { const k = j * w + i; D[k] = Math.min(D[k], D[k - 1] + 1, D[k - w] + 1, D[k - w - 1] + 1.4, D[k - w + 1] + 1.4); }
+    for (let j = h - 2; j >= 0; j--) for (let i = w - 2; i > 0; i--) { const k = j * w + i; D[k] = Math.min(D[k], D[k + 1] + 1, D[k + w] + 1, D[k + w + 1] + 1.4, D[k + w - 1] + 1.4); }
+  }
+  // Kantenabstand, weich zwischen den Pixeln
+  dist(x, y) {
+    if (!this.d0) this.prepare();
+    const { width: w, height: h } = this.i, D = this.dt, X = Math.min(w - 1.01, Math.max(0, x * this.k - .5)), Y = Math.min(h - 1.01, Math.max(0, y * this.k - .5)), i = X | 0, j = Y | 0, u = X - i, v = Y - j, o = j * w + i;
+    return (D[o] * (1 - u) + D[o + 1] * u) * (1 - v) + (D[o + w] * (1 - u) + D[o + w + 1] * u) * v;
+  }
+  index(x, y) {
+    const { width: w, height: h } = this.i;
+    if (!this.d0) this.prepare();
+    return Math.min(h - 1, Math.max(0, Math.round(y * this.k - .5))) * w + Math.min(w - 1, Math.max(0, Math.round(x * this.k - .5)));
+  }
   feat(c) { return feature(c[0], c[1], c[2]); }
   at(q) { const c = this.rgb(q[0], q[1]); return feature(c[0], c[1], c[2]); }
 }
