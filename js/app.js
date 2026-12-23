@@ -1,5 +1,5 @@
 import { STICKERS, MOVES, SOLVED, COLORS, applyMove, solve, parseState, classify, feature } from './cube.js';
-import { guidePose, projector, fitScan, Sampler, readColors, Tracker, LAYOUTS, stickerQuad } from './vision.js';
+import { stickerPoints, guidePose, projector, fitScan, Sampler, readColors, Tracker, LAYOUTS, stickerQuad } from './vision.js';
 import { drawCube, drawFrame, framePoints, drawSamples, drawHandles, drawTurn } from './draw.js';
 
 const $ = s => document.querySelector(s);
@@ -10,7 +10,8 @@ const DEFAULT_REFS = COLORS.map(c => feature(...c.rgb));
 
 let W = 0, H = 0, dpr = 1;
 let mode = 'home', shot = 0, shots = [], frozen = null, pts = null, active = -1;
-let state = Array(24).fill(-1), refs = DEFAULT_REFS, sel = -1, note = '';
+// lab: Farben in Foto-Reihenfolge (0–11 Foto 1, 12–23 Foto 2, je 4 pro Seite); state: derselbe Würfel im festen Modell
+let lab = Array(24).fill(-1), state = [...lab], refs = DEFAULT_REFS, sel = -1, side = 0, note = '';
 let states = [], moves = [], step = 0, tracker = null, live = false, turnedShown = false, t0 = 0;
 let demo = { st: SOLVED, seq: [], i: 0, t: 0 };
 
@@ -62,12 +63,21 @@ function freeze(src, sw, sh) {
 const fz = () => { const k = Math.min(W / frozen.w, H / frozen.h); return { k, x: (W - frozen.w * k) / 2, y: (H - frozen.h * k) / 2 }; };
 
 function acceptShot() {
-  shots[shot] = frozen.rgb;
+  shots[shot] = { rgb: frozen.rgb, img: frozen.img, w: frozen.w, h: frozen.h, pts };
   if (shot === 0) { shot = 1; return enterScan(); }
-  const r = classify([...shots[0], ...shots[1]], LAYOUTS);
-  state = r.state; refs = r.refs; sel = -1;
-  note = r.valid ? '' : 'Diese Farben ergeben noch keinen echten Würfel. Tippe auf falsche Felder und wähle die richtige Farbe.';
-  go('check');
+  const r = classify([...shots[0].rgb, ...shots[1].rgb], LAYOUTS);
+  lab = LAYOUTS[r.roll].map(k => r.state[k]);
+  derive(); sel = -1; side = 0;
+  go(r.valid ? 'check' : 'face');
+}
+// Aus den (evtl. korrigierten) Farben das Modell und die Vergleichsfarben für die Kamera ableiten.
+// Das zweite Foto darf in jeder der drei Haltungen entstanden sein.
+function derive() {
+  const all = LAYOUTS.map(l => { const st = Array(24).fill(-1); l.forEach((k, i) => { st[k] = lab[i]; }); return st; });
+  state = all.find(st => !parseState(st).error) ?? all[0];
+  if (shots.length < 2) { refs = DEFAULT_REFS; return; }
+  const f = [...shots[0].rgb, ...shots[1].rgb].map(c => feature(...c));
+  refs = DEFAULT_REFS.map((d, c) => { const m = f.filter((_, i) => lab[i] === c); return m.length ? d.map((_, k) => m.reduce((q, v) => q + v[k], 0) / m.length) : d; });
 }
 async function enterScan() { go((await startCamera()) ? 'scan' : 'nocam'); }
 
@@ -85,7 +95,35 @@ function checkCams() {
     return projector([x, y, Math.log(Math.min(w * .27, (h - 34) * .285)), 0, 0, 0], cam);
   });
 }
-const secondView = st => STICKERS.map((_, v) => v < 12 ? st[LAYOUTS[0][12 + v]] : -1);
+const viewOf = i => STICKERS.map((_, v) => v < 12 ? lab[i * 12 + v] : -1);
+
+// Eine Seite groß: Foto auf die Fläche gezoomt, darin die erkannte Farbe je Feld
+function faceGeo() {
+  const i = side < 3 ? 0 : 1, s = shots[i];
+  const cam = { w: 400, h: 400, f: 900 }, p = s?.pts ?? framePoints(projector([200, 200, Math.log(95), 0, 0, 0], cam));
+  const quads = h => stickerPoints(p, [[-h, -h], [h, -h], [h, h], [-h, h]]).slice((side % 3) * 4, (side % 3) * 4 + 4);
+  const all = quads(.5).flat(), xs = all.map(q => q[0]), ys = all.map(q => q[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const k = Math.min((W - 40) / (x1 - x0), (H - 40) / (y1 - y0));
+  const T = q => [W / 2 + (q[0] - (x0 + x1) / 2) * k, H / 2 + (q[1] - (y0 + y1) / 2) * k];
+  return { s, k, T, full: quads(.5).map(q => q.map(T)), chip: quads(.29).map(q => q.map(T)) };
+}
+const poly = (q) => { g.beginPath(); q.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath(); };
+function drawFace() {
+  const { s, k, T, full, chip } = faceGeo();
+  if (s) {
+    const o = T([0, 0]); g.drawImage(s.img, o[0], o[1], s.w * k, s.h * k);
+    g.beginPath(); g.rect(0, 0, W, H); full.forEach(q => { g.moveTo(...q[0]); for (const p of [q[3], q[2], q[1]]) g.lineTo(...p); g.closePath(); });
+    g.fillStyle = 'rgba(230,232,236,.82)'; g.fill('evenodd');
+  } else full.forEach(q => { poly(q); g.fillStyle = '#17181b'; g.fill(); });
+  g.lineJoin = 'round';
+  chip.forEach((q, i) => {
+    const n = side * 4 + i, on = n === sel;
+    poly(q); g.lineWidth = on ? 16 : 7; g.strokeStyle = '#fff'; g.stroke();
+    if (on) { g.lineWidth = 9; g.strokeStyle = '#e6007e'; g.stroke(); }
+    g.fillStyle = lab[n] < 0 ? '#8b8f98' : COLORS[lab[n]].hex; g.fill();
+  });
+}
 function problem() {
   const e = parseState(state);
   if (!e.error) return '';
@@ -114,7 +152,7 @@ const SIDE = { U: 'Obere Seite', F: 'Linke Seite', R: 'Rechte Seite' };
 const HOW = { 1: 'eine Vierteldrehung im Uhrzeigersinn', 2: 'eine halbe Drehung', 3: 'eine Vierteldrehung gegen den Uhrzeigersinn' };
 
 // ---- Oberfläche --------------------------------------------------------------
-function go(m) { mode = m; if (m !== 'adjust') frozen = null; if (m !== 'nocam' && m !== 'check') note = ''; render(); }
+function go(m) { mode = m; if (m !== 'adjust') frozen = null; if (m !== 'nocam') note = ''; render(); }
 const button = (act, label, cls = '', extra = '') => `<button data-act="${act}" class="${cls}" ${extra}>${label}</button>`;
 function render() {
   tools.innerHTML = ''; mini.hidden = true; status.hidden = true;
@@ -131,12 +169,20 @@ function render() {
   }
   if (mode === 'adjust') h = `<h2>Liegt der Rahmen genau?</h2><p>Die Kreise zeigen die erkannten Farben. Ziehe die Eckpunkte zurecht, wenn der Rahmen nicht passt.</p>
     <div class="row">${button('retake', 'Neues Foto')}${button('accept', 'Rahmen passt', 'main')}</div>`;
+  if (mode === 'face') {
+    const n = c => lab.filter(v => v === c).length, where = ['obere', 'linke', 'rechte'][side % 3];
+    h = `<h2>${side < 3 ? (shots.length > 1 ? 'Foto 1' : 'Vorne') : (shots.length > 1 ? 'Foto 2' : 'Halb nach hinten gekippt')}: ${where} Seite</h2>
+      <p>${shots.length > 1 ? 'Innen die erkannte Farbe, außen dein Foto. Feld antippen, dann Farbe wählen.' : 'Feld antippen, dann Farbe wählen.'}</p>
+      <div class="palette">${COLORS.map((c, i) => button('color', n(i), lab[sel] === i ? 'on' : '', `data-c="${i}" aria-label="${c.name}, ${n(i)} von 4" style="background:${c.hex};color:${[0, 3, 5].includes(i) ? '#17181b' : '#fff'}"`)).join('')}</div>
+      <p class="small${COLORS.some((_, i) => n(i) > 4) ? ' warn' : ''}">${COLORS.some((_, i) => n(i) > 4) ? COLORS.map((c, i) => n(i) > 4 ? `${c.name} ist ${n(i)}-mal vergeben, richtig sind 4.` : '').join(' ') : `Seite ${side + 1} von 6. Jede Farbe kommt genau 4-mal vor.`}</p>
+      <div class="row">${button('prevside', 'Zurück')}${button('nextside', side < 5 ? 'Seite passt' : 'Zur Übersicht', 'main')}</div>`;
+    tools.innerHTML = button('overview', 'Übersicht');
+  }
   if (mode === 'check') {
     const p = problem();
-    h = `<h2>${p ? 'Farben ergänzen' : 'Stimmen die Farben?'}</h2>`;
-    if (sel >= 0) h += `<div class="palette">${COLORS.map((c, i) => button('color', '', '', `data-c="${i}" aria-label="${c.name}" style="background:${c.hex}"`)).join('')}</div>`;
-    h += p ? `<p class="warn">${note && sel < 0 ? note : p}</p>` : `<p>${sel >= 0 ? 'Farbe für das markierte Feld wählen.' : 'Vergleiche mit deinem Würfel. Zum Korrigieren auf ein Feld tippen.'}</p>`;
-    h += `<div class="row">${button('home', 'Von vorn')}${button('solve', 'Lösung zeigen', 'main', p ? 'disabled' : '')}</div>`;
+    h = `<h2>${p ? 'Farben anpassen' : 'Stimmen die Farben?'}</h2>${p ? `<p class="warn">${p}</p>` : '<p>Vergleiche mit deinem Würfel. Tippe auf eine Seite, um sie zu korrigieren.</p>'}
+      <div class="row">${button('faces', 'Seiten anpassen', p ? 'main' : '')}${button('solve', 'Lösung zeigen', p ? '' : 'main', p ? 'disabled' : '')}</div>
+      <div class="links">${button('home', 'Von vorn', 'text')}</div>`;
   }
   if (mode === 'solve') {
     const m = moves[step];
@@ -157,15 +203,22 @@ function setStatus(text, ok) { status.hidden = !text; if (status.textContent !==
 const ACT = {
   home() { stopCamera(); keepAwake(false); shot = 0; go('home'); },
   scan() { shot = 0; shots = []; enterScan(); },
-  manual() { stopCamera(); state = Array(24).fill(-1); refs = DEFAULT_REFS; sel = 0; go('check'); },
+  manual() { stopCamera(); shots = []; lab = Array(24).fill(-1); derive(); side = 0; sel = 0; go('face'); },
+  faces() { side = 0; sel = Math.max(-1, lab.indexOf(-1)); if (sel > 0) side = sel >> 2; go('face'); },
+  overview() { sel = -1; go('check'); },
+  nextside() { if (side === 5) return ACT.overview(); side++; sel = lab.slice(side * 4, side * 4 + 4).includes(-1) ? lab.indexOf(-1, side * 4) : -1; render(); },
+  prevside() { sel = -1; if (side === 0) return go('check'); side--; render(); },
   file() { $('#file').click(); },
   snap() { if (video.videoWidth) freeze(video, video.videoWidth, video.videoHeight); },
   retake: enterScan,
   accept: acceptShot,
   color(b) {
-    state = [...state]; state[sel] = +b.dataset.c; note = '';
-    const order = [...LAYOUTS[0]]; // nach dem Setzen zum nächsten leeren Feld
-    sel = order.find(i => state[i] < 0) ?? -1; render();
+    if (sel < 0) return setStatus('Erst ein Feld antippen');
+    lab[sel] = +b.dataset.c; derive();
+    // Beim Eingeben von Hand weiter zum nächsten leeren Feld, beim Korrigieren stehen bleiben
+    const e = lab.indexOf(-1, sel) >= 0 ? lab.indexOf(-1, sel) : lab.indexOf(-1);
+    if (e >= 0) { sel = e; side = e >> 2; } else if (!shots.length) return ACT.overview();
+    render();
   },
   solve: startSolve, next,
   back() { step--; turnedShown = false; tracker.newStep(); t0 = performance.now(); render(); },
@@ -185,7 +238,9 @@ stage.addEventListener('pointerdown', e => {
   if (e.target.closest('button')) return;
   const p = local(e);
   if (mode === 'check') {
-    checkCams().forEach((pr, i) => STICKERS.slice(0, 12).forEach((s, v) => { if (inside(p, stickerQuad(s, 0).map(pr))) { sel = i ? LAYOUTS[0][12 + v] : v; render(); } }));
+    checkCams().forEach((pr, i) => STICKERS.slice(0, 12).forEach((s, v) => { if (inside(p, stickerQuad(s, 0).map(pr))) { side = i * 3 + (v >> 2); sel = i * 12 + v; go('face'); } }));
+  } else if (mode === 'face') {
+    const i = faceGeo().full.findIndex(q => inside(p, q)); if (i >= 0) { sel = side * 4 + i; render(); }
   } else if (mode === 'adjust') {
     stage.setPointerCapture(e.pointerId); fingers.set(e.pointerId, p);
     if (fingers.size === 1) { const f = fz(); let d = 34; active = -1; pts.forEach((q, i) => { const r = Math.hypot(q[0] * f.k + f.x - p[0], q[1] * f.k + f.y - p[1]); if (r < d) { d = r; active = i; } }); }
@@ -253,18 +308,19 @@ function frame(now) {
     drawFrame(g, pts, { thin: true }); drawSamples(g, pts, frozen.rgb); drawHandles(g, pts, active); g.restore();
   } else if (mode === 'check') {
     const [a, b] = checkCams();
-    drawCube(g, a, state, null, sel);
-    drawCube(g, b, secondView(state), null, sel < 0 ? -1 : LAYOUTS[0].slice(12).indexOf(sel));
+    drawCube(g, a, viewOf(0));
+    drawCube(g, b, viewOf(1));
     g.fillStyle = '#565b66'; g.font = '500 15px Rubik, system-ui, sans-serif'; g.textAlign = 'left';
-    const wide = W > H; g.fillText('Vorne', 16, 26); g.fillText('Halb nach hinten gekippt', wide ? W / 2 + 16 : 16, wide ? 26 : H / 2 + 26);
-  } else if (mode === 'solve') solveFrame(now);
+    const wide = W > H; const ph = shots.length > 1; g.fillText(ph ? 'Foto 1' : 'Vorne', 16, 26); g.fillText(ph ? 'Foto 2' : 'Halb nach hinten gekippt', wide ? W / 2 + 16 : 16, wide ? 26 : H / 2 + 26);
+  } else if (mode === 'face') drawFace();
+  else if (mode === 'solve') solveFrame(now);
 }
 // Vorschau des ersten Fotos in gemessenen Farben für die Kipp-Animation
 let seenMemo = null;
 function seen() {
   if (seenMemo?.k === shots[0]) return seenMemo.st;
   const near = c => { const f = feature(...c); let b = 0, d = 1e9; DEFAULT_REFS.forEach((r, i) => { const e = Math.hypot(f[0] - r[0], f[1] - r[1], f[2] - r[2]); if (e < d) { d = e; b = i; } }); return b; };
-  const st = STICKERS.map((_, i) => i < 12 && shots[0] ? near(shots[0][i]) : -1); seenMemo = { k: shots[0], st }; return st;
+  const st = STICKERS.map((_, i) => i < 12 && shots[0] ? near(shots[0].rgb[i]) : -1); seenMemo = { k: shots[0], st }; return st;
 }
 
 function solveFrame(now) {

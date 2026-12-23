@@ -15,7 +15,7 @@ CAM = """async () => {
     const gr = g.createLinearGradient(0, 0, 720, 960); gr.addColorStop(0, '#b9a78c'); gr.addColorStop(1, '#7d6a55'); g.fillStyle = gr; g.fillRect(0, 0, 720, 960);
     g.fillStyle = '#d8d2c4'; g.fillRect(60, 700, 300, 200);
     if (fake.blank) return;
-    const s = fake.flip ? C.STICKERS.map((_, v) => v < 12 ? fake.st[V.LAYOUTS[0][12 + v]] : 0) : fake.st;
+    const s = fake.flip ? C.STICKERS.map((_, v) => v < 12 ? fake.st[V.LAYOUTS[1][12 + v]] : 0) : fake.st;
     D.drawCube(g, V.projector([360 + 40 * Math.sin(t) * w, 480 + 30 * Math.cos(t * .8) * w, Math.log(170), .12 * Math.sin(t * .7) * w, .15 * Math.cos(t * .5) * w, .1 * Math.sin(t * .3) * w], { w: 720, h: 960, f: 800 }), s);
   }, 33);
   navigator.mediaDevices.getUserMedia = async () => cv.captureStream(30);
@@ -32,6 +32,13 @@ with sync_playwright() as p:
     act('snap'); pg.wait_for_selector('[data-act=accept]'); pg.wait_for_timeout(200); shot('5-rahmen2')
     act('accept'); pg.wait_for_timeout(200); shot('6-farben')
     assert pg.is_enabled('[data-act=solve]'), pg.inner_text('#panel')
+    # Zwei Farben von Hand vertauschen, muss auffallen, dann zurück (zweites Foto ist hier absichtlich anders gekippt)
+    act('faces'); pg.wait_for_timeout(200); act('nextside'); pg.wait_for_timeout(200); box = pg.locator('#view').bounding_box()
+    pg.mouse.click(box['width'] * .33, box['height'] * .33); on = pg.locator('.palette .on').get_attribute('data-c')
+    pg.click('[data-c="0"]' if on != '0' else '[data-c="1"]'); pg.wait_for_timeout(200); shot('6b-seite'); act('overview'); pg.wait_for_timeout(200); shot('6c-problem')
+    assert not pg.is_enabled('[data-act=solve]')
+    act('faces'); act('nextside'); pg.mouse.click(box['width'] * .33, box['height'] * .33); pg.click(f'[data-c="{on}"]'); act('overview')
+    assert pg.is_enabled('[data-act=solve]')
     pg.evaluate('fake.flip=false'); act('solve'); pg.wait_for_timeout(1800); shot('7-hinweis')
     n = pg.locator('.steps li').count()
     for i in range(n):
@@ -47,6 +54,9 @@ with sync_playwright() as p:
             pg.evaluate('fake.blank=true'); pg.wait_for_timeout(1500); shot('10-verloren'); pg.evaluate('fake.blank=false'); pg.wait_for_timeout(1500)
     shot('11-fertig'); assert pg.evaluate('fake.C.isSolved(fake.st)'); assert pg.inner_text('h2').startswith('Gelöst')
     act('scan'); pg.wait_for_timeout(300); act('home'); act('manual'); pg.wait_for_timeout(200); shot('12-hand')
+    lab = [3, 1, 3, 0, 1, 1, 0, 1, 2, 2, 2, 2]
+    for c in lab: pg.click(f'[data-c="{c}"]')
+    pg.wait_for_timeout(200); shot('12b-hand')
     pg.set_viewport_size({'width': 780, 'height': 390}); pg.wait_for_timeout(300); shot('13-quer')
     pg.evaluate('navigator.serviceWorker.ready'); pg.wait_for_timeout(800); srv.kill(); srv.wait()
     pg.reload(); pg.wait_for_timeout(500); assert pg.inner_text('h1') == 'Zwei mal Zwei'; print('startet offline')

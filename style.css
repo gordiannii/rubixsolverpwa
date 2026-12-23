@@ -31,6 +31,8 @@ button.text { background: none; min-height: 44px; padding: 0 4px; text-decoratio
 .steps li.now { background: var(--signal); border-color: var(--signal); color: #fff; }
 .palette { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .palette button { min-height: 48px; padding: 0; border: 3px solid var(--ink); }
+.palette button.on { outline: 4px solid var(--signal); }
+p.small { font-size: 15px; }
 @media (orientation: landscape) and (max-height: 620px), (min-width: 900px) {
   #app { flex-direction: row; }
   #panel { width: min(42%, 420px); min-height: 0; overflow: auto; justify-content: center; }
