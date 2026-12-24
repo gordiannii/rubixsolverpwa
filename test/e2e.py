@@ -72,11 +72,15 @@ with sync_playwright() as p:
         if n == 2: act('debug'); pg.wait_for_timeout(200); shot('14-debug'); pg.click('#dbgclose')
         act('next'); n += 1; pg.wait_for_timeout(700)
         if n == 2:
-            act('toggle'); pg.wait_for_timeout(700); shot('9-modell'); act('toggle'); pg.wait_for_timeout(1200)
+            act('toggle'); pg.wait_for_timeout(5000); shot('9-modell'); st = lambda: pg.inner_text('#status')
+            assert st() == 'So halten', st() # dreht nicht von selbst
+            bb = pg.locator('#view').bounding_box(); pg.mouse.click(bb['width'] / 2, bb['height'] / 2); pg.wait_for_timeout(1400); assert st() == 'Diese Seite drehen', st(); shot('9b-dreht')
+            pg.wait_for_timeout(4000); assert st() == 'So sieht es danach aus', st(); shot('9c-danach'); act('play'); pg.wait_for_timeout(200); assert st() == 'So halten', st(); print('Drehung nur auf Tippen')
+            act('toggle'); pg.wait_for_timeout(1200)
             pg.evaluate('fake.blank=true'); pg.wait_for_timeout(1500); shot('10-verloren'); pg.evaluate('fake.blank=false'); pg.wait_for_timeout(1500)
         if n == 4: # Handy weggelegt: feste Haltung, Plan bleibt
             plan = pg.inner_text('.steps'); pg.evaluate('fake.blank=true'); pg.wait_for_timeout(4500); shot('15-weggelegt')
-            assert pg.inner_text('#status') == 'Haltung beibehalten', pg.inner_text('#status'); assert plan == pg.inner_text('.steps')
+            assert pg.inner_text('#status') == 'So halten', pg.inner_text('#status'); assert plan == pg.inner_text('.steps')
             pg.evaluate('fake.blank=false'); pg.wait_for_timeout(1500); print('Handy weggelegt und zurück')
         assert n < 30
     act('debug'); print(pg.inner_text('#debug pre')); pg.click('#dbgclose'); shot('11-fertig'); assert pg.evaluate('fake.C.isSolved(fake.st)'); assert pg.inner_text('h2').startswith('Gelöst')

@@ -9,6 +9,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground
 #mini { position: absolute; left: 12px; bottom: 12px; width: 104px; height: 104px; background: rgba(230,232,236,.94); border-radius: 6px; }
 #mini.big { width: 152px; height: 152px; }
 #minicap { position: absolute; left: 12px; bottom: 12px; width: 152px; text-align: center; padding: 2px 0 4px; font-size: 14px; font-weight: 500; }
+#play { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); min-height: 48px; min-width: 200px; }
 .turn { display: flex; gap: 14px; align-items: center; }
 .chip { flex: none; width: 60px; height: 60px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--ink); border-radius: 5px; outline: 4px solid var(--signal); outline-offset: 1px; margin: 5px; }
 .chip i { border-radius: 2px; }

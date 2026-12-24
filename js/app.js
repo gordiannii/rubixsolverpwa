@@ -237,7 +237,7 @@ const HOW = { 1: 'eine Vierteldrehung im Uhrzeigersinn', 2: 'eine halbe Drehung'
 function go(m) { mode = m; if (m !== 'adjust') frozen = null; if (m !== 'nocam') note = ''; render(); }
 const button = (act, label, cls = '', extra = '') => `<button data-act="${act}" class="${cls}" ${extra}>${label}</button>`;
 function render() {
-  tools.innerHTML = ''; mini.hidden = true; $('#minicap').hidden = true; status.hidden = true;
+  tools.innerHTML = ''; mini.hidden = true; $('#minicap').hidden = $('#play').hidden = true; status.hidden = true;
   let h = '';
   if (mode === 'home') h = `<h1>Zwei mal Zwei</h1><p>Drehe deinen 2×2-Würfel vor der Kamera, bis alle Seiten erfasst sind. Danach zeigt sie dir Zug für Zug, was du drehen musst.</p>
     <div class="row">${button('scan', 'Würfel scannen', 'main')}</div><div class="links">${button('manual', 'Farben selbst eingeben', 'text')}<p>Version ${VERSION}</p></div>`;
@@ -308,7 +308,7 @@ const ACT = {
     render();
   },
   solve: startSolve, next,
-  debug: openDebug,
+  debug: openDebug, play: playTurn,
   endscan() { finishLive(performance.now(), true); },
   back() { log.add('Zurück'); step--; turnedShown = false; tracker.expect(states, step); t0 = performance.now(); render(); },
   async undo() { step = moves.length - 1; turnedShown = false; tracker = new SolveView(refs); tracker.expect(states, step); live = await startCamera(); keepAwake(true); poseAt = t0 = performance.now(); go('solve'); },
@@ -334,7 +334,7 @@ stage.addEventListener('pointerdown', e => {
     stage.setPointerCapture(e.pointerId); fingers.set(e.pointerId, p);
     if (fingers.size === 1) { const f = fz(); let d = 34; active = -1; pts.forEach((q, i) => { const r = Math.hypot(q[0] * f.k + f.x - p[0], q[1] * f.k + f.y - p[1]); if (r < d) { d = r; active = i; } }); }
     else active = -1;
-  }
+  } else playTurn();
 });
 stage.addEventListener('pointermove', e => {
   if (!fingers.has(e.pointerId) || mode !== 'adjust') return;
@@ -511,21 +511,29 @@ function solveFrame(now) {
   }
   // Vorschau in der Haltung, in der man den Würfel gerade hält: Drehung abspielen, Ergebnis kurz stehen lassen
   const u = ((now - t0) / 3200) % 1, a = turnedShown ? 1 : calm ? 0 : ease(Math.max(0, Math.min(1, (u - .18) * 2.6)));
-  mini.hidden = $('#minicap').hidden = false;
+  mini.hidden = $('#minicap').hidden = false; $('#play').hidden = true; show.at = 0;
   drawMini(before, null, { face: m.face, angle: spin(m) * a }, sure || turnedShown ? pose?.R : null);
   const cap = $('#minicap'); if (cap) { const w = a < .02 ? 'vorher' : a > .98 ? 'nachher' : 'drehen'; if (cap.textContent !== w) cap.textContent = w; }
 }
 let seenNow = null;
 function sayside(w) { const e = $('#turnside'); if (e && e.textContent !== w) e.textContent = w; }
 // Ohne Kamera oder wenn das Handy weggelegt wurde: großer Würfel in fester Haltung
+// Er steht still und zeigt die Ausgangslage. Erst ein Tippen spielt die Drehung einmal langsam ab,
+// danach bleibt das Ergebnis stehen. Nochmal tippen führt zurück zum Anfang.
+let show = { key: '', at: 0 };
 function still(now, m, before) {
   mini.hidden = $('#minicap').hidden = true;
-  const pr = projectR(cubePose(.26), HOLD, fullCam()), u = ((now - t0) / 3600) % 1, a = calm ? 0 : ease(Math.max(0, Math.min(1, (u - .3) * 2.6)));
+  const key = step + before.join(); if (show.key !== key) show = { key, at: 0 };
+  const time = m.turns === 2 ? 4200 : 2800, u = !show.at ? 0 : calm ? 1 : Math.min(1, (now - show.at) / time), a = ease(u);
+  const pose = cubePose(.235); pose[1] -= 16;
+  const pr = projectR(pose, HOLD, fullCam());
   drawCube(g, pr, before, { face: m.face, angle: spin(m) * a });
-  if (a < .02) drawTurn(g, pr, m, calm ? 1 : u * 3.4);
-  g.fillStyle = '#17181b'; g.textAlign = 'center'; g.font = '600 18px Rubik, system-ui, sans-serif'; g.fillText(a < .02 ? 'So halten' : a > .98 ? 'So sieht es danach aus' : '', W / 2, H - 16);
-  sayside(SIDE[m.face]); setStatus('Haltung beibehalten', false);
+  if (!show.at) drawTurn(g, pr, m, 1);
+  const b = $('#play'), w = !show.at ? 'Drehung ansehen' : u < 1 ? 'Dreht…' : 'Zurück zum Anfang';
+  b.hidden = false; if (b.textContent !== w) b.textContent = w;
+  sayside(SIDE[m.face]); setStatus(!show.at ? 'So halten' : u < 1 ? 'Diese Seite drehen' : 'So sieht es danach aus', false);
 }
+function playTurn() { if (mode === 'solve' && !$('#play').hidden) show.at = show.at ? 0 : performance.now(); }
 
 // ---- Debug ---------------------------------------------------------------------
 function modelLab() { return pics ? lab : state; }

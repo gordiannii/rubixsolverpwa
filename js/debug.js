@@ -1,6 +1,6 @@
 // Protokoll und Debug-Ansicht: was wurde erkannt, was wurde geplant, was ist passiert.
 import { STICKERS, FACES, FACE_NAMES, COLORS, stickerAt } from './cube.js';
-export const VERSION = '11';
+export const VERSION = '12';
 const LETTER = ['W', 'G', 'R', 'Y', 'B', 'O'];
 // Felder einer Seite von außen gesehen: links oben, rechts oben, links unten, rechts unten
 const UP = { U: [0, 0, -1], D: [0, 0, 1] };
