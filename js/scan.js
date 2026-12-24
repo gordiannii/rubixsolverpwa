@@ -1,6 +1,6 @@
 // Live-Scan: Aus den gefundenen Feldern wird in jedem Bild die Würfellage berechnet. Während
 // man dreht, lernt der Scan Seite für Seite dazu und erkennt gelernte Seiten wieder.
-import { STICKERS, FACES, FACE_NAMES, MOVES, applyMove, feature, fdist } from './cube.js';
+import { STICKERS, FACES, FACE_NAMES, MOVES, applyMove, classify, feature, fdist } from './cube.js';
 import { projectR, add, other } from './vision.js';
 import { findCube, relabel, nearestSym, angle, SYM } from './pose.js';
 
@@ -14,6 +14,27 @@ const near = (f, list) => { let m = 60; for (const v of list) m = Math.min(m, fd
 export const facing = (pr, n) => { const v = add(pr.eye, n, -1); return dot(v, n) / Math.hypot(...v); };
 const FRONT = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
+// Wie quadratisch sind die Felder im Bild? 1 = genau von vorne. Jedes freie Feld zählt mit seiner
+// eigenen Form, sind alle vier frei, zusätzlich ihre Anordnung.
+function squareness(four, f) {
+  const ratio = (p, q, m) => { const h = Math.hypot(p - q, 2 * m); return Math.sqrt(Math.max(0, (p + q - h) / (p + q + h))); };
+  const free = four.filter(p => p && !p.q.weak); if (free.length < 2) return 0;
+  const own = free.map(({ q }) => ratio(q.xx, q.yy, q.xy)).sort((x, y) => x - y), mid = own[own.length >> 1];
+  if (free.length < 4) return mid;
+  const uv = FACE[f].uv, at = (u, v) => { const p = four[uv.findIndex(t => (t[0] > .5) === u && (t[1] > .5) === v)].q; return [p.x, p.y]; };
+  const [a, b, c, d] = [at(false, false), at(true, false), at(true, true), at(false, true)];
+  const U = [b[0] - a[0] + c[0] - d[0], b[1] - a[1] + c[1] - d[1]], V = [d[0] - a[0] + c[0] - b[0], d[1] - a[1] + c[1] - b[1]];
+  return ratio(U[0] ** 2 + U[1] ** 2, V[0] ** 2 + V[1] ** 2, U[0] * V[0] + U[1] * V[1]);
+}
+
+// Ist an mindestens drei Kanten des Felds der schwarze Rand sichtbar?
+function framed(pr, { i, q }, smp) {
+  const s = STICKERS[i], [a, b] = other(s.n), c = add(s.p.map(v => v / 2), s.n, .5), top = Math.max(...q.rgb) * .6 + 4;
+  return [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([x, y]) => [-.2, .2].every(t => [.41, .45, .49, .53].some(h => {
+    const p = pr(add(add(c, a, x * h + y * t), b, y * h + x * t)); return Math.max(...smp.rgb(p[0], p[1])) < top;
+  }))).length >= 3;
+}
+
 const NEED = 4; // so viele gerade Bilder je Feld
 // Farben zählen nur, wenn die Seite höchstens 18° gekippt ist. Schräg gesehen spiegelt sie die
 // Umgebung, dann verschwimmen Rot/Orange und Weiß/Gelb.
@@ -23,20 +44,27 @@ export class LiveScan {
   constructor() {
     this.known = Array(24).fill(null); this.quality = Array(24).fill(0);
     this.hits = Array(6).fill(0); this.best = Array(6).fill(0); this.shots = Array(6).fill(null);
-    this.seen = Array(24).fill(0); this.log = Array.from({ length: 24 }, () => []); this.color = Array(24).fill(null);
+    this.frames = Array.from({ length: 6 }, () => []); this.square = Array(6).fill(false); this.seen = Array(24).fill(0);
     this.tilt = Array(6).fill(90);
     this.locked = false; this.good = 0; this.bad = 99; this.pose = null; this.patches = [];
   }
   get done() { return this.hits.every(h => h >= NEED); }
   sideDone(f) { return this.hits[f] >= NEED; }
 
+  // Alle bisherigen Messungen neu zuordnen. Mit jeder Seite wird das Bild der sechs Farben genauer.
+  sort(fast = true) {
+    if (!this.shots.some(Boolean)) return null;
+    this.fresh = false; return this.guess = classify(this.shots.flatMap(q => q?.rgb ?? [null, null, null, null]), [STICKERS.map((_, i) => i)], fast);
+  }
+  // Genug gesehen? Einzelne verdeckte Felder dürfen fehlen, wenn trotzdem nur ein Würfel passt.
+  get enough() { return this.seen.filter(n => n >= NEED).length >= 17 && this.hits.filter(h => h >= NEED).length >= 3; }
   // Für die Anzeige: offene Seite, die am ehesten zur Kamera zeigt, und wohin sie noch gekippt ist
   aim(cam) {
     if (!this.locked) return null;
     const pr = projectR(this.pose.p, this.pose.R, cam), ks = FACE.map((F, f) => this.sideDone(f) ? -1 : facing(pr, F.n)), f = ks.indexOf(Math.max(...ks));
     if (ks[f] < .3) return null;
     const v = add(pr.eye, FACE[f].n, -1), l = Math.hypot(...v), d = FACE[f].n.map((q, i) => q - v[i] / l), R = this.pose.R;
-    return { f, straight: ks[f] >= STRAIGHT, x: dot(R[0], d), y: -dot(R[1], d), part: Math.min(1, this.hits[f] / NEED), at: pr(FACE[f].n) };
+    return { f, straight: this.square[f], x: dot(R[0], d), y: -dot(R[1], d), part: Math.min(1, this.hits[f] / NEED), at: pr(FACE[f].n) };
   }
 
   // Welche der 24 Benennungen passt? Nähe zur letzten Lage und die gelernten Farben entscheiden.
@@ -50,17 +78,24 @@ export class LiveScan {
       // Farben ändern sich durch Glanz und Belichtung und dürfen nur nach einer Lücke mitreden.
       for (const l of list) l.d = angle(relabel(cube, l.k).R, this.pose.R);
       const [b, c] = list.sort((x, y) => x.d - y.d);
-      return b.d < .3 + this.bad * .015 && (this.bad < 4 || b.n < 1.5 || b.col < .5) ? b.k
-        : b.d < .85 && c.d > b.d + .35 && b.n >= 1.5 && b.col < .3 ? b.k : -1; // frontal gesehen kann die Kippung umspringen
+      // Nach einer Lücke darf keine andere Benennung farblich deutlich besser passen
+      const rest = Math.min(...list.filter(x => x.n >= 1.5).map(x => x.col)), fits = b.n >= 1.5 && b.col < rest + .06;
+      return b.d < .3 + this.bad * .01 && (this.bad < 3 || (fits && b.col < .4)) ? b.k
+        : b.d < .8 && c.d > b.d + .35 && fits && b.col < .25 ? b.k : -1; // frontal gesehen kann die Kippung umspringen
     }
     if (!this.known.some(Boolean)) return nearestSym(cube.R, FRONT)[0];
     const l = list.filter(x => x.m >= 3 && x.n >= 1.5).map(x => ({ ...x, w: x.col + (cube.pairs.length - x.m) * .03 })).sort((x, y) => x.w - y.w);
-    return l.length && l[0].col < .24 && (!l[1] || l[1].w > l[0].w + .09) ? l[0].k : -1;
+    return l.length && l[0].col < .22 && (!l[1] || l[1].w > l[0].w + .12) ? l[0].k : -1;
   }
   // grab(): liefert das aktuelle Kamerabild für die spätere Kontrolle
   update(cam, smp, grab) {
     const recent = this.bad < 22, r = findCube(cam, smp, this.bad < 8 ? this.pose : null); this.patches = r.patches;
-    const k = r.cube ? this.name(r.cube, recent) : -1;
+    let k = r.cube ? this.name(r.cube, recent) : -1;
+    // Neu gefundene Würfel erst übernehmen, wenn mehrere Bilder in Folge dieselbe Benennung ergeben
+    if (k >= 0 && !recent && this.pose) {
+      const R = relabel(r.cube, k).R, C = this.again; this.again = { R, n: C && angle(C.R, R) < .35 ? C.n + 1 : 1 };
+      if (this.again.n < 4) return this.locked;
+    } else if (k < 0 || recent) this.again = null;
     if (k < 0) {
       this.good = 0; if (++this.bad >= 8) this.locked = false;
       // Würfel klar zu sehen, passt aber nicht zum Gelernten: vorläufig gemerkte Farben verwerfen
@@ -85,7 +120,8 @@ export class LiveScan {
     }
     // Feld nicht als Fläche gefunden (z. B. dunkles Blau im Schatten), aber drei Nachbarn sitzen:
     // Farbe an der berechneten Stelle ablesen, wenn sie dort gleichmäßig ist
-    if (!this.calm || !FACE.some(F => facing(pr, F.n) >= STRAIGHT)) return;
+    this.square.fill(false);
+    if (this.pause || !this.calm || !FACE.some(F => facing(pr, F.n) >= STRAIGHT)) return;
     const extra = [];
     for (let i = 0; i < 24; i++) {
       const f = i >> 2; if (this.pose.pairs.some(p => p.i === i) || facing(pr, FACE[f].n) < STRAIGHT || this.pose.pairs.filter(p => p.i >> 2 === f && !p.q.weak).length < 3) continue;
@@ -93,23 +129,26 @@ export class LiveScan {
       const px = [[0, 0], [.2, .2], [-.2, .2], [.2, -.2], [-.2, -.2], [.1, 0], [-.1, 0], [0, .1], [0, -.1]].map(([x, y]) => pr(add(add(c, a, x), b, y)));
       if (px.some(([x, y]) => x < 2 || y < 2 || x > cam.w - 2 || y > cam.h - 2)) continue;
       const rgb = px.map(([x, y]) => smp.rgb(x, y)), mid = [0, 1, 2].map(j => rgb.map(v => v[j]).sort((x, y) => x - y)[4]);
-      if (rgb.every(v => Math.abs(v[0] - mid[0]) + Math.abs(v[1] - mid[1]) + Math.abs(v[2] - mid[2]) < 26 + .2 * Math.max(...mid))) extra.push({ i, q: { rgb: mid, weak: true, late: true } });
-    }
-    const pic = {};
-    for (const { i, q } of [...this.pose.pairs, ...extra]) {
-      const f = i >> 2, k = facing(pr, FACE[f].n); if (k < STRAIGHT) continue;
-      this.seen[i]++;
-      // Farbe: Median vieler Bilder, halb verdeckte Felder nur solange es nichts Besseres gibt
-      const L = this.log[i]; L.push({ rgb: q.rgb, v: k - (q.weak ? .5 : 0) }); L.sort((a, b) => b.v - a.v); L.length = Math.min(L.length, 25);
-      const ok = L.filter(x => x.v > L[0].v - .1); this.color[i] = [0, 1, 2].map(c => ok.map(x => x.rgb[c]).sort((a, b) => a - b)[ok.length >> 1]);
-      pic[f] = (pic[f] || 0) + 1;
+      if (rgb.every(v => Math.abs(v[0] - mid[0]) + Math.abs(v[1] - mid[1]) + Math.abs(v[2] - mid[2]) < 26 + .2 * Math.max(...mid))) { const [x, y] = px[0]; extra.push({ i, q: { x, y, rgb: mid, weak: true } }); }
     }
     FACE.forEach((F, f) => {
-      const k = facing(pr, F.n); if (!pic[f]) return;
-      this.tilt[f] = Math.min(this.tilt[f], Math.acos(Math.min(1, k)) * 180 / Math.PI);
-      this.hits[f] = Math.min(...this.seen.slice(f * 4, f * 4 + 4));
-      const v = k + pic[f] * .1; if (v > this.best[f] + .004) { this.best[f] = v; this.shots[f] = { pts: F.corners.map(pr), ...(grab ? grab() : {}) }; }
-      if (this.shots[f]) this.shots[f].rgb = this.color.slice(f * 4, f * 4 + 4);
+      const k = facing(pr, F.n); if (k < STRAIGHT) return;
+      // Nicht ganz freie Felder zählen nur, wenn ihr schwarzer Rand zu sehen ist: Sonst liegt
+      // vielleicht ein Finger darauf und die Hautfarbe ginge als Orange durch.
+      const four = [0, 1, 2, 3].map(j => {
+        const p = this.pose.pairs.find(p => p.i === f * 4 + j) ?? extra.find(p => p.i === f * 4 + j); return p && p.q.weak && !framed(pr, p, smp) ? undefined : p;
+      });
+      // Zweite Prüfung direkt am Bild, unabhängig von der berechneten Lage: Frei sichtbare Felder
+      // müssen quadratisch sein. Ein schräges Bild scheitert hier auch bei falscher Lage.
+      const flat = squareness(four, f); if (flat < STRAIGHT - .015) return;
+      this.square[f] = true;
+      const L = this.frames[f], v = Math.min(k, flat); L.push({ v, rgb: four.map(p => p ? p.q.rgb : null) }); L.sort((x, y) => y.v - x.v); L.length = Math.min(L.length, 25);
+      four.forEach((p, j) => { if (p) this.seen[f * 4 + j]++; });
+      this.hits[f] = Math.min(...this.seen.slice(f * 4, f * 4 + 4)); this.tilt[f] = Math.acos(Math.min(1, L[0].v)) * 180 / Math.PI;
+      const full = v + four.filter(Boolean).length * .05; if (full > this.best[f] + .001) { this.best[f] = full; this.shots[f] = { pts: F.corners.map(pr), ...(grab ? grab() : {}) }; }
+      // Median über alle geraden Bilder dieser Seite
+      this.shots[f].rgb = [0, 1, 2, 3].map(j => { const l = L.map(x => x.rgb[j]).filter(Boolean); return l.length ? [0, 1, 2].map(c => l.map(x => x[c]).sort((x, y) => x - y)[l.length >> 1]) : null; });
+      this.fresh = true;
     });
   }
 }

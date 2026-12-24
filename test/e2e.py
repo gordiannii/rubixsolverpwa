@@ -19,7 +19,10 @@ CAM = """async () => {
     const s = fake.flip ? C.STICKERS.map((_, v) => v < 12 ? fake.st[V.LAYOUTS[1][12 + v]] : 0) : fake.st;
     D.drawCube(g, V.projector([360 + 40 * Math.sin(t) * w, 480 + 30 * Math.cos(t * .8) * w, Math.log(170), .12 * Math.sin(t * .7) * w, .15 * Math.cos(t * .5) * w, .1 * Math.sin(t * .3) * w], { w: 720, h: 960, f: 800 }), s);
   }, 33);
-  navigator.mediaDevices.getUserMedia = async () => cv.captureStream(30);
+  // Kamera mit einstellbarem Licht nachahmen
+  navigator.mediaDevices.getUserMedia = async () => { const m = cv.captureStream(30), t = m.getVideoTracks()[0], set = { exposureMode: 'continuous', whiteBalanceMode: 'continuous', exposureTime: 200, iso: 400, colorTemperature: 4000 };
+    t.getCapabilities = () => ({ exposureMode: ['continuous', 'manual'], whiteBalanceMode: ['continuous', 'manual'], exposureTime: { min: 1, max: 1000 }, iso: { min: 50, max: 3200 }, colorTemperature: { min: 2000, max: 8000 } });
+    t.getSettings = () => ({ ...set }); t.applyConstraints = async c => { for (const a of c.advanced) Object.assign(set, a); }; return m; };
 }"""
 with sync_playwright() as p:
     b = p.chromium.launch(); pg = b.new_page(viewport={'width': 390, 'height': 780}, device_scale_factor=2)
@@ -34,7 +37,7 @@ with sync_playwright() as p:
       for (const [ax, deg] of [[1,-90],[1,-90],[1,-90],[0,90],[0,-90],[0,-90]]) { for (let i = 0; i < 30; i++) { const d=[0,0,0]; d[ax]=deg/30*Math.PI/180; fake.R = V.mul(V.rot(d), fake.R); await wait(60); if (ax===1 && deg<0 && i===14 && !window.mid) { window.mid = 1; await wait(300); } } await wait(700); if (!document.querySelector('#livehead')) break; } }''')
     pg.wait_for_selector('[data-act=solve]', timeout=5000); shot('2b-ergebnis')
     assert pg.evaluate("()=>true") and pg.is_enabled('[data-act=solve]'), pg.inner_text('#panel')
-    act('debug'); pg.wait_for_timeout(300); shot('2d-debug'); pg.click('#dbgclose'); act('faces'); pg.wait_for_timeout(300); shot('2c-seite'); act('overview')
+    act('debug'); pg.wait_for_timeout(300); shot('2d-debug'); print([l for l in pg.inner_text('#debug pre').split(chr(10)) if 'Belichtung' in l or 'Abstand' in l]); pg.click('#dbgclose'); act('faces'); pg.wait_for_timeout(300); shot('2c-seite'); act('overview')
     pg.evaluate('fake.R=null'); act('solve'); pg.wait_for_function("document.querySelector('#status').textContent==='Würfel erkannt'", timeout=9000); print('Live-Scan passt zum Würfel')
     act('scan'); pg.wait_for_timeout(300); act('photos'); pg.wait_for_timeout(700); shot('2-scan')
     act('snap'); pg.wait_for_selector('[data-act=accept]'); pg.wait_for_timeout(200); shot('3-rahmen')

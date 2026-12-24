@@ -184,91 +184,90 @@ export const COLORS = [
   { name: 'Blau', hex: '#1659c7', rgb: [25, 80, 180] },
   { name: 'Orange', hex: '#ff7a14', rgb: [235, 115, 35] },
 ];
-const PROTO = COLORS.map(c => feature(...c.rgb));
 
 function permutations(a) {
   return a.length < 2 ? [a] : a.flatMap((v, i) => permutations([...a.slice(0, i), ...a.slice(i + 1)]).map(r => [v, ...r]));
 }
 
-// Messwerte in 6 Gruppen zu höchstens 4 teilen (genau 4, wenn alle 24 Felder gemessen sind).
-function cluster(feats, seeds) {
-  const N = feats.length; let cen = seeds.map(s => [...s]), lab;
-  const cost = (i, c) => fdist(feats[i], cen[c]) ** 2;
-  for (let it = 0; it < 12; it++) {
-    const pairs = [];
-    feats.forEach((_, i) => cen.forEach((_, c) => pairs.push([cost(i, c), i, c])));
-    pairs.sort((a, b) => a[0] - b[0]);
-    const n = Array(6).fill(0), l = Array(N).fill(-1);
-    for (const [, i, c] of pairs) if (l[i] < 0 && n[c] < 4) { l[i] = c; n[c]++; }
-    for (let better = true; better;) {
-      better = false;
-      for (let i = 0; i < N; i++) {
-        for (let c = 0; c < 6; c++) if (n[c] < 4 && cost(i, c) < cost(i, l[i]) - 1e-6) { n[l[i]]--; n[c]++; l[i] = c; better = true; }
-        for (let j = i + 1; j < N; j++) if (l[i] !== l[j] && cost(i, l[j]) + cost(j, l[i]) < cost(i, l[i]) + cost(j, l[j]) - 1e-6) {
-          [l[i], l[j]] = [l[j], l[i]]; better = true;
-        }
+// ---- Farbzuordnung über den ganzen Würfel -----------------------------------------
+// Statt jedes Feld einzeln zu beurteilen, wird der echte Würfel gesucht, der am besten zu allen
+// Messwerten passt. Jede Seite darf dabei eigene Helligkeit und Farbstich haben (Kamera-Automatik).
+const logc = ([r, g, b]) => { const [x, y, z] = [r, g, b].map(v => Math.log(v + 14)); return [(x + y + z) / 3, x - y, (x + y) / 2 - z]; };
+const SD = [.3, .16, .2], GAIN = [.5, .16, .2], DRIFT = [.35, .35, .4]; // Streuung: Messung, je Seite, Farbton der Aufkleber
+const PLOG = [[225, 225, 220], [30, 155, 80], [185, 36, 38], [225, 200, 40], [22, 75, 170], [240, 100, 38]].map(logc);
+// Farbschemata: Gegenfarben und Drehsinn. Das übliche zuerst, andere nur bei klarem Vorteil.
+const SCHEMES = (() => {
+  const std = { U: 0, F: 1, R: 2, D: 3, B: 4, L: 5 }, out = [], seen = new Set();
+  for (const p of [[0, 1, 2, 3, 4, 5], ...permutations([0, 1, 2, 3, 4, 5])]) {
+    const c = Object.fromEntries(FACE_NAMES.map((f, i) => [f, p[i]]));
+    const pieces = FACELETS.map(f => f.map(i => c[STICKERS[i].face]));
+    const id = pieces.map(q => { const m = q.indexOf(Math.min(...q)); return [q[m], q[(m + 1) % 3], q[(m + 2) % 3]].join(''); }).sort().join();
+    if (!seen.has(id)) { seen.add(id); out.push({ pieces, extra: out.length ? 14 : 0 }); }
+  }
+  return out;
+})();
+// Billigster lösbarer Würfel zu einer Kostentabelle C[Feld][Farbe]
+function bestCube(C, schemes = SCHEMES, limit = Infinity) {
+  let top = null;
+  for (const sc of schemes) {
+    if (top && sc.extra >= top.cost) continue;
+    const V = FACELETS.map(f => sc.pieces.map(q => [0, 1, 2].map(o => C[f[0]][q[o]] + C[f[1]][q[(o + 1) % 3]] + C[f[2]][q[(o + 2) % 3]])));
+    const D = new Float64Array(256 * 3).fill(Infinity), from = new Int16Array(256 * 3); D[0] = sc.extra;
+    for (let m = 0; m < 255; m++) {
+      let pos = 0; for (let b = m; b; b &= b - 1) pos++;
+      for (let t = 0; t < 3; t++) { const d = D[m * 3 + t]; if (d >= limit) continue;
+        for (let q = 0; q < 8; q++) if (!(m >> q & 1)) for (let o = 0; o < 3; o++) { const k = (m | 1 << q) * 3 + (t + o) % 3, v = d + V[pos][q][o]; if (v < D[k]) { D[k] = v; from[k] = q * 3 + o; } }
       }
     }
-    const same = lab && l.every((v, i) => v === lab[i]);
-    lab = l;
-    if (same) break;
-    cen = cen.map((old, c) => n[c] ? [0, 1, 2].map(k => feats.reduce((s, f, i) => s + (l[i] === c ? f[k] : 0), 0) / n[c]) : old);
-  }
-  return { lab, cen, total: lab.reduce((s, c, i) => s + cost(i, c), 0) };
-}
-
-// Eine nicht gesehene Seite ergänzen: Fünf Seiten legen die sechste eindeutig fest.
-export function complete(st) {
-  const gaps = st.map((c, i) => c < 0 ? i : -1).filter(i => i >= 0); if (!gaps.length) return parseState(st).error ? null : st;
-  if (gaps.length > 4) return null;
-  const left = Array(6).fill(4); for (const c of st) if (c >= 0) left[c]--;
-  if (left.some(v => v < 0)) return null;
-  let found = null, many = false; const t = [...st];
-  const go = k => {
-    if (many) return;
-    if (k === gaps.length) { if (!parseState(t).error) { if (found) many = true; else found = [...t]; } return; }
-    for (let c = 0; c < 6; c++) if (left[c]) { left[c]--; t[gaps[k]] = c; go(k + 1); left[c]++; }
-    t[gaps[k]] = -1;
-  };
-  go(0); return many ? null : found;
-}
-
-function farthestSeeds(feats) {
-  const s = [feats[0]];
-  while (s.length < 6) s.push(feats.reduce((a, f) => Math.min(...s.map(q => fdist(q, f))) > Math.min(...s.map(q => fdist(q, a))) ? f : a));
-  return s;
-}
-
-// layouts: mögliche Zuordnungen Messwert -> Sticker (verschiedene Haltungen beim
-// zweiten Foto). Findet die billigste Zuordnung, die einen echten Würfel ergibt.
-export function classify(rgbs, layouts) {
-  // null = Feld nicht gesehen
-  const idx = rgbs.map((c, i) => c ? i : -1).filter(i => i >= 0), N = idx.length;
-  const feats = idx.map(i => feature(...rgbs[i]));
-  const a = cluster(feats, PROTO), b = cluster(feats, farthestSeeds(feats));
-  const best = a.total <= b.total * 1.05 ? a : b;
-  const names = permutations([0, 1, 2, 3, 4, 5])
-    .map(p => [p.reduce((s, q, c) => s + fdist(best.cen[c], PROTO[q]), 0), p])
-    .reduce((x, y) => (y[0] < x[0] ? y : x))[1];
-  const lab = best.lab;
-  const cost = (i, c) => fdist(feats[i], best.cen[c]) ** 2;
-  const swaps = [];
-  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) if (lab[i] !== lab[j])
-    swaps.push({ i, j, d: cost(i, lab[j]) + cost(j, lab[i]) - cost(i, lab[i]) - cost(j, lab[j]) });
-  swaps.sort((x, y) => x.d - y.d);
-  const top = swaps.slice(0, 90);
-  const cands = [{ d: 0, s: [] }, ...top.map(s => ({ d: s.d, s: [s] }))];
-  for (let x = 0; x < top.length; x++) for (let y = x + 1; y < top.length; y++) cands.push({ d: top[x].d + top[y].d, s: [top[x], top[y]] });
-  cands.sort((x, y) => x.d - y.d);
-  const place = (l, layout) => { const st = Array(24).fill(-1); idx.forEach((g, i) => { st[layout[g]] = names[l[i]]; }); return st; };
-  const refs = []; names.forEach((q, c) => { refs[q] = best.cen[c]; });
-  for (const c of cands) {
-    const l = [...lab];
-    for (const s of c.s) [l[s.i], l[s.j]] = [l[s.j], l[s.i]];
-    for (let k = 0; k < layouts.length; k++) {
-      const st = complete(place(l, layouts[k]));
-      if (st) return { state: st, refs, valid: true, roll: k, repaired: c.s.length };
+    if (D[765] < (top?.cost ?? limit)) {
+      const st = Array(24); let m = 255, t = 0;
+      for (let pos = 7; pos >= 0; pos--) { const x = from[m * 3 + t], q = (x / 3) | 0, o = x % 3; FACELETS[pos].forEach((i, k) => { st[i] = sc.pieces[q][(o + k) % 3]; }); m &= ~(1 << q); t = (t + 3 - o) % 3; }
+      top = { cost: D[765], st, sc };
     }
   }
-  return { state: place(lab, layouts[0]), refs, valid: false, roll: 0, repaired: 0 };
+  return top;
 }
+
+// rgbs: 24 Messwerte, je 4 pro Seite, null = nicht gesehen. layouts: mögliche Zuordnungen
+// Messwert -> Feld. margin: Abstand zum nächstbesten Würfel, doubt: Felder, die auch anders sein könnten.
+// fast: nur das übliche Farbschema, für die laufende Anzeige.
+export function classify(rgbs, layouts, fast = false) {
+  const use = fast ? [SCHEMES[0]] : SCHEMES;
+  const X = rgbs.map(c => c && logc(c)), sq = v => v * v, idx = [...X.keys()].filter(i => X[i]);
+  const table = (lay, cen, gain) => {
+    const C = Array.from({ length: 24 }, () => Array(6).fill(0));
+    for (const i of idx) for (let c = 0; c < 6; c++) { let d = 0; for (let k = 0; k < 3; k++) d += sq((X[i][k] - gain[i >> 2][k] - cen[c][k]) / SD[k]); C[lay[i]][c] = Math.min(d, 60); }
+    return C;
+  };
+  let best = null;
+  // Verschiedene Startannahmen für das Licht, denn davon hängt ab, wo die Suche landet
+  const mean = [0, 1, 2].map(k => idx.reduce((s, i) => s + X[i][k], 0) / idx.length), pm = [0, 1, 2].map(k => PLOG.reduce((s, c) => s + c[k], 0) / 6);
+  for (const lay of layouts) for (const tint of fast ? [0, 1] : [0, .5, 1]) for (const own of [0, 1]) {
+    let cen = PLOG.map(c => c.map((v, k) => v + (mean[k] - pm[k]) * (k ? tint : 1))), gain = Array.from({ length: 6 }, () => [0, 0, 0]), last = '', r;
+    if (own) for (let f = 0; f < 6; f++) { const m = idx.filter(i => i >> 2 === f); if (m.length) gain[f][0] = (m.reduce((s, i) => s + X[i][0], 0) / m.length - mean[0]) * .7; }
+    const shift = [0, 0, 0];
+    for (let it = 0; it < 14; it++) {
+      r = bestCube(table(lay, cen, gain), use); const id = r.st.join(); if (id === last) break; last = id;
+      for (let rep = 0; rep < 6; rep++) for (let k = 0; k < 3; k++) {
+        const w = 1 / sq(SD[k]);
+        shift[k] = cen.reduce((s, c, j) => s + c[k] - PLOG[j][k], 0) / 6; // gemeinsames Licht kostet nichts
+        for (let c = 0; c < 6; c++) { const m = idx.filter(i => r.st[lay[i]] === c), p = 1 / sq(DRIFT[k]); cen[c][k] = (m.reduce((s, i) => s + X[i][k] - gain[i >> 2][k], 0) * w + (PLOG[c][k] + shift[k]) * p) / (m.length * w + p); }
+        for (let f = 0; f < 6; f++) { const m = idx.filter(i => i >> 2 === f), p = 1 / sq(GAIN[k]); gain[f][k] = m.reduce((s, i) => s + X[i][k] - cen[r.st[lay[i]]][k], 0) * w / (m.length * w + p); }
+      }
+    }
+    const C = table(lay, cen, gain); let cost = r.sc.extra + r.st.reduce((s, c, j) => s + C[j][c], 0);
+    for (let k = 0; k < 3; k++) { for (const v of gain) cost += sq(v[k] / GAIN[k]); cen.forEach((c, j) => { cost += sq((c[k] - PLOG[j][k] - shift[k]) / DRIFT[k]); }); cost += k ? sq(shift[k] / .5) : 0; }
+    if (!best || cost < best.cost - 1e-6) best = { cost, st: r.st, C, lay, near: best && best.st.join() !== r.st.join() ? best.cost - cost : Infinity };
+    else if (best.st.join() !== r.st.join()) best.near = Math.min(best.near, cost - best.cost);
+  }
+  const base = bestCube(best.C, use), doubt = []; let margin = best.near;
+  const few = [...new Set([base.sc, SCHEMES[0]])];
+  for (let i = 0; i < 24; i++) {
+    const C = best.C.map((v, j) => j === i ? v.map((q, c) => c === best.st[i] ? 1e6 : q) : v), alt = bestCube(C, few), d = alt ? alt.cost - base.cost : Infinity;
+    const odd = best.C[i][best.st[i]] > 32; // passt zu keiner Farbe richtig, z. B. Finger oder Spiegelung
+    margin = Math.min(margin, odd ? 0 : d); if (d < SURE || odd) doubt.push(i);
+  }
+  return { state: best.st, cost: best.cost, valid: true, sure: margin >= SURE && best.cost < 70, // hohe Kosten: Messungen widersprechen sich
+     margin, doubt, roll: layouts.indexOf(best.lay) };
+}
+const SURE = 9;

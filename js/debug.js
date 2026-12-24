@@ -1,6 +1,6 @@
 // Protokoll und Debug-Ansicht: was wurde erkannt, was wurde geplant, was ist passiert.
 import { STICKERS, FACES, FACE_NAMES, COLORS, stickerAt } from './cube.js';
-export const VERSION = '10';
+export const VERSION = '11';
 const LETTER = ['W', 'G', 'R', 'Y', 'B', 'O'];
 // Felder einer Seite von außen gesehen: links oben, rechts oben, links unten, rechts unten
 const UP = { U: [0, 0, -1], D: [0, 0, 1] };
@@ -21,7 +21,7 @@ export function report({ scanned, lab, pics, moves, states, step }) {
   out.push('Je Seite: oben links, oben rechts, unten links, unten rechts');
   if (scanned) out.push('Scan:        ' + sides(scanned));
   out.push('Nach Prüfung: ' + sides(lab));
-  if (pics) pics.forEach((q, f) => out.push(q ? `${FACE_NAMES[f]} gemessen${q.tilt == null ? '' : ` (${q.tilt.toFixed(0)}° gekippt)`}: ${VIEW[f].map(k => '(' + q.rgb[k % 4].map(v => Math.round(v)).join(',') + ')').join(' ')}` : `${FACE_NAMES[f]} nicht gesehen, berechnet`));
+  if (pics) pics.forEach((q, f) => out.push(q ? `${FACE_NAMES[f]} gemessen${q.tilt == null ? '' : ` (${q.tilt.toFixed(0)}° gekippt)`}: ${VIEW[f].map(k => q.rgb[k % 4] ? '(' + q.rgb[k % 4].map(v => Math.round(v)).join(',') + ')' : '(verdeckt)').join(' ')}` : `${FACE_NAMES[f]} nicht gesehen, berechnet`));
   if (moves.length) { out.push('', 'Aktueller Plan: ' + moves.map(m => m.name).join(' ') + ` (bei Zug ${step + 1})`); states.forEach((s, i) => out.push(`${i ? 'nach ' + moves[i - 1].name.padEnd(2) : 'Start  '} ${sides(s)}`)); }
   out.push('', 'Ablauf:', ...events);
   return out.join('\n');
