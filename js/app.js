@@ -98,7 +98,7 @@ function finishLive(now) {
   const got = scan.shots.map((q, f) => scan.sideDone(f) ? q : null);
   const r = classify(got.flatMap(q => q?.rgb ?? [null, null, null, null]), [LAYOUTS[0].map((_, i) => i)]);
   if ((!r.valid || r.repaired) && !all) return; // im Zweifel lieber noch die sechste Seite sehen
-  pics = got; pics.forEach((q, f) => { if (q) q.count = scan.hits[f]; if (q) q.seen = scan.known.slice(f * 4, f * 4 + 4).map(v => v ?? []); });
+  pics = got; pics.forEach((q, f) => { if (q) { q.count = scan.hits[f]; q.tilt = scan.tilt[f]; } if (q) q.seen = scan.known.slice(f * 4, f * 4 + 4).map(v => v ?? []); });
   scan = null; stopCamera(); navigator.vibrate?.([40, 50, 40]);
   lab = r.state; scanned = [...lab]; log.reset(); log.add(`Live-Scan fertig, gültig ${r.valid}, umsortiert ${r.repaired}, Bilder je Seite ${pics.map(q => q ? q.count : 0).join('/')}`);
   derive(); sel = -1; side = 0; go(r.valid ? 'check' : 'face');
@@ -407,16 +407,27 @@ function liveFrame() {
       for (const [w, col] of [[7, 'rgba(20,21,24,.6)'], [3.5, done ? '#fff' : '#e6007e']]) for (const q of quads) { poly(q); g.lineWidth = w; g.strokeStyle = col; g.stroke(); }
       if (done) { const [x, y] = pr(F.n); g.beginPath(); g.arc(x, y, 17, 0, 7); g.fillStyle = '#17181b'; g.fill(); g.beginPath(); g.moveTo(x - 8, y); g.lineTo(x - 2, y + 6); g.lineTo(x + 8, y - 6); g.lineWidth = 4; g.lineCap = 'round'; g.strokeStyle = '#fff'; g.stroke(); }
     });
+    // Wasserwaage auf der vordersten Seite: Punkt in den Ring bringen, dann zählt die Farbe
+    const L = scan.aim(cam);
+    if (L) {
+      const [x, y] = L.at, r = 26, l = Math.hypot(L.x, L.y), k = Math.min(1.7, l / Math.sin(18 * Math.PI / 180)) * (r - 9) / (l || 1);
+      g.lineCap = 'round';
+      for (const [w, col] of [[11, 'rgba(20,21,24,.75)'], [5, '#fff']]) { g.beginPath(); g.arc(x, y, r, 0, 7); g.lineWidth = w; g.strokeStyle = col; g.stroke(); }
+      if (L.part) { g.beginPath(); g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + L.part * 2 * Math.PI); g.lineWidth = 6; g.strokeStyle = '#0a9f52'; g.stroke(); }
+      g.beginPath(); g.arc(x + L.x * k, y + L.y * k, 9, 0, 7); g.fillStyle = L.straight ? '#0a9f52' : '#e6007e'; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
+    }
   } else { // Zielfeld für die erste Seite
     const a = Math.min(W, H) * .25; g.setLineDash([2, 11]); g.lineCap = 'round';
     for (const [w, col] of [[8, 'rgba(20,21,24,.6)'], [4, '#fff']]) { g.lineWidth = w; g.strokeStyle = col; g.strokeRect(W / 2 - a, H / 2 - a, 2 * a, 2 * a); }
     g.setLineDash([]);
   }
+  const aim = scan.aim(cam), open = !!aim;
   const say = (id, t) => { const e = $(id); if (e && e.textContent !== t) e.textContent = t; };
   say('#livehead', n ? `${n} von 5 Seiten erfasst` : 'Halte eine Seite gerade in die Kamera');
   say('#livetext', !scan.locked ? (n ? 'Der Würfel ist aus dem Blick geraten. Zeige kurz eine Seite, die schon ein Häkchen hatte.' : 'Greife oben und unten an den Rändern, damit alle vier Felder frei bleiben.')
-    : n >= 5 ? 'Fast fertig. Zeige noch die letzte Seite.' : n ? 'Geh mit dem Handy um den Würfel herum oder drehe ihn langsam. Fünf Seiten reichen.' : 'Erkannt. Kurz so halten.');
-  setStatus(scan.locked ? 'Würfel erkannt' : 'Suche Würfel', false);
+    : open && aim.straight ? 'Gut so, kurz ruhig halten.' : open ? 'Schau gerade auf diese Seite: Bring den Punkt in den Ring.'
+    : n >= 5 ? 'Die Farben sind noch nicht eindeutig. Zeige auch die letzte Seite gerade.' : 'Seite erfasst. Weiter zur nächsten, immer gerade von vorne.');
+  setStatus(!scan.locked ? 'Suche Würfel' : open && aim.straight ? 'Gerade, messe Farben' : 'Würfel erkannt', !!(open && aim.straight));
   if (n >= 5) finishLive(performance.now());
 }
 

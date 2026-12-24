@@ -14,17 +14,30 @@ const near = (f, list) => { let m = 60; for (const v of list) m = Math.min(m, fd
 export const facing = (pr, n) => { const v = add(pr.eye, n, -1); return dot(v, n) / Math.hypot(...v); };
 const FRONT = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 
-const NEED = 3; // so viele Bilder je Feld
+const NEED = 4; // so viele gerade Bilder je Feld
+// Farben zählen nur, wenn die Seite höchstens 18° gekippt ist. Schräg gesehen spiegelt sie die
+// Umgebung, dann verschwimmen Rot/Orange und Weiß/Gelb.
+export const STRAIGHT = Math.cos(18 * Math.PI / 180);
 
 export class LiveScan {
   constructor() {
     this.known = Array(24).fill(null); this.quality = Array(24).fill(0);
     this.hits = Array(6).fill(0); this.best = Array(6).fill(0); this.shots = Array(6).fill(null);
     this.seen = Array(24).fill(0); this.log = Array.from({ length: 24 }, () => []); this.color = Array(24).fill(null);
+    this.tilt = Array(6).fill(90);
     this.locked = false; this.good = 0; this.bad = 99; this.pose = null; this.patches = [];
   }
   get done() { return this.hits.every(h => h >= NEED); }
   sideDone(f) { return this.hits[f] >= NEED; }
+
+  // Für die Anzeige: offene Seite, die am ehesten zur Kamera zeigt, und wohin sie noch gekippt ist
+  aim(cam) {
+    if (!this.locked) return null;
+    const pr = projectR(this.pose.p, this.pose.R, cam), ks = FACE.map((F, f) => this.sideDone(f) ? -1 : facing(pr, F.n)), f = ks.indexOf(Math.max(...ks));
+    if (ks[f] < .3) return null;
+    const v = add(pr.eye, FACE[f].n, -1), l = Math.hypot(...v), d = FACE[f].n.map((q, i) => q - v[i] / l), R = this.pose.R;
+    return { f, straight: ks[f] >= STRAIGHT, x: dot(R[0], d), y: -dot(R[1], d), part: Math.min(1, this.hits[f] / NEED), at: pr(FACE[f].n) };
+  }
 
   // Welche der 24 Benennungen passt? Nähe zur letzten Lage und die gelernten Farben entscheiden.
   name(cube, recent) {
@@ -56,7 +69,9 @@ export class LiveScan {
       return this.locked;
     }
     this.odd = 0;
-    this.pose = relabel(r.cube, k); this.bad = 0; this.good++;
+    const old = this.bad < 2 && this.pose, now = relabel(r.cube, k), size = Math.exp(now.p[2]);
+    this.calm = old && Math.hypot(now.p[0] - old.p[0], now.p[1] - old.p[1]) < size * .09; // sonst verwischt
+    this.pose = now; this.bad = 0; this.good++;
     if (this.good >= 2) { this.locked = true; this.learn(cam, grab, smp); }
     return this.locked;
   }
@@ -70,9 +85,10 @@ export class LiveScan {
     }
     // Feld nicht als Fläche gefunden (z. B. dunkles Blau im Schatten), aber drei Nachbarn sitzen:
     // Farbe an der berechneten Stelle ablesen, wenn sie dort gleichmäßig ist
+    if (!this.calm || !FACE.some(F => facing(pr, F.n) >= STRAIGHT)) return;
     const extra = [];
     for (let i = 0; i < 24; i++) {
-      const f = i >> 2; if (this.pose.pairs.some(p => p.i === i) || facing(pr, FACE[f].n) < .45 || this.pose.pairs.filter(p => p.i >> 2 === f && !p.q.weak).length < 3) continue;
+      const f = i >> 2; if (this.pose.pairs.some(p => p.i === i) || facing(pr, FACE[f].n) < STRAIGHT || this.pose.pairs.filter(p => p.i >> 2 === f && !p.q.weak).length < 3) continue;
       const s = STICKERS[i], [a, b] = other(s.n), c = add(s.p.map(v => v / 2), s.n, .5);
       const px = [[0, 0], [.2, .2], [-.2, .2], [.2, -.2], [-.2, -.2], [.1, 0], [-.1, 0], [0, .1], [0, -.1]].map(([x, y]) => pr(add(add(c, a, x), b, y)));
       if (px.some(([x, y]) => x < 2 || y < 2 || x > cam.w - 2 || y > cam.h - 2)) continue;
@@ -81,15 +97,16 @@ export class LiveScan {
     }
     const pic = {};
     for (const { i, q } of [...this.pose.pairs, ...extra]) {
-      const f = i >> 2, k = facing(pr, FACE[f].n); if (k < .45) continue;
+      const f = i >> 2, k = facing(pr, FACE[f].n); if (k < STRAIGHT) continue;
       this.seen[i]++;
       // Farbe: Median vieler Bilder, halb verdeckte Felder nur solange es nichts Besseres gibt
       const L = this.log[i]; L.push({ rgb: q.rgb, v: k - (q.weak ? .5 : 0) }); L.sort((a, b) => b.v - a.v); L.length = Math.min(L.length, 25);
-      const ok = L.filter(x => x.v > L[0].v - .15); this.color[i] = [0, 1, 2].map(c => ok.map(x => x.rgb[c]).sort((a, b) => a - b)[ok.length >> 1]);
+      const ok = L.filter(x => x.v > L[0].v - .1); this.color[i] = [0, 1, 2].map(c => ok.map(x => x.rgb[c]).sort((a, b) => a - b)[ok.length >> 1]);
       pic[f] = (pic[f] || 0) + 1;
     }
     FACE.forEach((F, f) => {
       const k = facing(pr, F.n); if (!pic[f]) return;
+      this.tilt[f] = Math.min(this.tilt[f], Math.acos(Math.min(1, k)) * 180 / Math.PI);
       this.hits[f] = Math.min(...this.seen.slice(f * 4, f * 4 + 4));
       const v = k + pic[f] * .1; if (v > this.best[f] + .004) { this.best[f] = v; this.shots[f] = { pts: F.corners.map(pr), ...(grab ? grab() : {}) }; }
       if (this.shots[f]) this.shots[f].rgb = this.color.slice(f * 4, f * 4 + 4);

@@ -29,7 +29,7 @@ with sync_playwright() as p:
     act = lambda a: pg.click(f'[data-act={a}]')
     shot('1-start')
     # Live-Scan: Würfel dreht sich über alle Seiten
-    pg.evaluate("()=>{ fake.R = fake.V.rot([.05,.05,.03]); }"); act('scan'); pg.wait_for_timeout(1500); shot('2a-live')
+    pg.evaluate("()=>{ fake.R = fake.V.rot([.05,.05,.03]); }"); act('scan'); pg.wait_for_timeout(1500); shot('2a-live'); [(pg.evaluate('fake.R = fake.V.mul(fake.V.rot([.09,.03,0]), fake.R)'), pg.wait_for_timeout(120)) for _ in range(9)]; pg.wait_for_timeout(700); shot('2a2-schief'); [(pg.evaluate('fake.R = fake.V.mul(fake.V.rot([-.09,-.03,0]), fake.R)'), pg.wait_for_timeout(120)) for _ in range(9)]; pg.wait_for_timeout(500)
     pg.evaluate('''async () => { const V = fake.V, wait = ms => new Promise(r => setTimeout(r, ms));
       for (const [ax, deg] of [[1,-90],[1,-90],[1,-90],[0,90],[0,-90],[0,-90]]) { for (let i = 0; i < 30; i++) { const d=[0,0,0]; d[ax]=deg/30*Math.PI/180; fake.R = V.mul(V.rot(d), fake.R); await wait(60); if (ax===1 && deg<0 && i===14 && !window.mid) { window.mid = 1; await wait(300); } } await wait(700); if (!document.querySelector('#livehead')) break; } }''')
     pg.wait_for_selector('[data-act=solve]', timeout=5000); shot('2b-ergebnis')
